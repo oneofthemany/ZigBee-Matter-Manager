@@ -175,12 +175,11 @@ class ESPHomeSession:
 
     async def _connect_once(self) -> None:
         c = self.hub.creds(self.dev.cfg["id"])
-        self.client = self._factory(self.dev.cfg["host"], self.dev.cfg["port"],
-                                    c.get("password", ""), c.get("encryption_key", ""))
+        self.client = self._factory(self.dev.cfg["host"], self.dev.cfg["port"], c.get("encryption_key", ""))
 
         async def on_stop(expected: bool) -> None:
             self._stopped.set()
-        await self.client.connect(on_stop=on_stop, login=True)
+        await self.client.connect(on_stop=on_stop, login=False)
         entities, _ = await self.client.list_entities_services()
         self.map = EntityMap(entities)
         await self.hub.publish(self.dev, {}, self.map.controls, self.map.caps)
@@ -241,9 +240,11 @@ def _pct(value: Any) -> int:
         raise ValueError("Expected a number 0-100") from None
 
 
-def _api_client(host: str, port: int, password: str, key: str):
+def _api_client(host: str, port: int, key: str):
+    # Connect with login=False: current ESPHome has no API password and never answers the
+    # legacy ConnectRequest, so aioesphomeapi 29 must send only the hello.
     from aioesphomeapi import APIClient
-    return APIClient(host, port, password or None, noise_psk=key or None, client_info="ZMM")
+    return APIClient(host, port, None, noise_psk=key or None, client_info="ZMM")
 
 
 def _friendly(e: Exception) -> str:
@@ -252,8 +253,6 @@ def _friendly(e: Exception) -> str:
         return "the encryption key doesn't match the device's api: key"
     if n == "RequiresEncryptionAPIError":
         return "the device requires its API encryption key"
-    if n == "InvalidAuthAPIError":
-        return "the device refused the API password"
     return f"{n}: {e}" if str(e) else n
 
 
@@ -261,7 +260,7 @@ class ESPHomeHub(LanDeviceHub):
     kind = "esphome"
     manufacturer = "ESPHome"
     default_port = DEFAULT_PORT
-    secret_fields = ("encryption_key", "password")
+    secret_fields = ("encryption_key",)
     mdns_types = ("_esphomelib._tcp.local.",)
 
     def __init__(self, *a, client_factory: Optional[Callable] = None, **kw):
@@ -279,9 +278,9 @@ class ESPHomeHub(LanDeviceHub):
             except (binascii.Error, ValueError):
                 raise ValueError("The encryption key is the 44-character base64 value from the "
                                  "device's api: encryption: key") from None
-        client = (self._client_factory or _api_client)(host, port, creds.get("password", ""), key)
+        client = (self._client_factory or _api_client)(host, port, key)
         try:
-            await client.connect(login=True)
+            await client.connect(login=False)
             info = await client.device_info()
         except Exception as e:                            # noqa: BLE001
             raise ValueError(_friendly(e)) from e

@@ -20,7 +20,6 @@ const KINDS = {
         fields: [
             { id: 'encryption_key', label: 'Encryption key', type: 'password',
               help: 'The <code>api: encryption: key:</code> from the device\'s YAML (44 characters).' },
-            { id: 'password', label: 'API password (old firmware)', type: 'password', help: '' },
         ],
         discoverNote: 'Finds devices announcing _esphomelib on the hub\'s network.',
     },

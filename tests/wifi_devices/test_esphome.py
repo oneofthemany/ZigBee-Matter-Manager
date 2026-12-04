@@ -75,8 +75,9 @@ def two_gang():
 class FakeClient:
     instances = []
 
-    def __init__(self, host, port, password, key, entities=None, fail=None):
-        self.host, self.port, self.password, self.key = host, port, password, key
+    def __init__(self, host, port, key, entities=None, fail=None):
+        self.host, self.port, self.key = host, port, key
+        self.login = None
         self.entities = entities if entities is not None else plug()
         self.fail = fail
         self.sent = []
@@ -84,7 +85,8 @@ class FakeClient:
         self.on_stop = None
         FakeClient.instances.append(self)
 
-    async def connect(self, on_stop=None, login=False):
+    async def connect(self, on_stop=None, login=True):
+        self.login = login
         if self.fail:
             raise self.fail
         self.on_stop = on_stop
@@ -164,9 +166,9 @@ def run() -> Checker:
                 evals.append((ieee, dict(changed)))
             entities = {"current": plug()}
 
-            def factory(host, port, password, key):
+            def factory(host, port, key):
                 fail = InvalidEncryptionKeyAPIError("x") if key == "wrong" else None
-                return FakeClient(host, port, password, key, entities["current"], fail)
+                return FakeClient(host, port, key, entities["current"], fail)
             hub = E.ESPHomeHub(path=Path(tmp) / "esphome.json", evaluate=evaluate, client_factory=factory)
             good_key = "px7tsbK3C7bpXHr2OevEV2ZMg/FrNZw2+O2pNPbedtA="
             try:
@@ -176,15 +178,18 @@ def run() -> Checker:
                     c.check("a malformed key is refused before connecting", False)
                 except ValueError as e:
                     c.check("a malformed key is refused before connecting", "44-character" in str(e), str(e))
-                hub._client_factory = lambda h, p, pw, k: FakeClient(h, p, pw, k, plug(),
-                                                                     InvalidEncryptionKeyAPIError("x"))
+                hub._client_factory = lambda h, p, k: FakeClient(h, p, k, plug(),
+                                                                 InvalidEncryptionKeyAPIError("x"))
                 try:
                     await hub.add({"host": "10.0.0.5", "encryption_key": good_key})
                     c.check("a key the device rejects says so", False)
                 except ValueError as e:
                     c.check("a key the device rejects says so", "encryption key doesn't match" in str(e), str(e))
                 hub._client_factory = factory
+                FakeClient.instances.clear()
                 dev = await hub.add({"host": "10.0.0.5", "encryption_key": good_key})
+                c.check("the probe sends only the hello, no password login (current ESPHome never answers it)",
+                        FakeClient.instances[0].login is False, FakeClient.instances[0].login)
                 c.check("added under the device's name, on the API port",
                         dev["id"] == "kitchen-plug" and dev["name"] == "Kitchen plug" and dev["port"] == 6053, dev)
                 c.check("the key lives in the secrets file only",
@@ -198,8 +203,9 @@ def run() -> Checker:
                 hub._start(d)
                 await asyncio.sleep(0.05)
                 client = FakeClient.instances[-1]
-                c.check("connects with the stored key and publishes controls",
-                        client.key == good_key and d.controls and d.online, (client.key, d.controls))
+                c.check("connects with the stored key, without the password login, and publishes controls",
+                        client.key == good_key and client.login is False and d.controls and d.online,
+                        (client.key, client.login, d.controls))
                 client.on_state(SwitchState(key=1, state=True))
                 client.on_state(BinarySensorState(key=5, state=True))
                 await asyncio.sleep(0.05)
@@ -233,7 +239,7 @@ def run() -> Checker:
             saved = L.SECRETS_FILE
             L.SECRETS_FILE = str(Path(tmp) / "secrets.yaml")
             hub = E.ESPHomeHub(path=Path(tmp) / "e.json",
-                               client_factory=lambda h, p, pw, k: FakeClient(h, p, pw, k, two_gang()))
+                               client_factory=lambda h, p, k: FakeClient(h, p, k, two_gang()))
             try:
                 await hub.add({"host": "10.0.0.6"})
                 d = next(iter(hub.devices.values()))
