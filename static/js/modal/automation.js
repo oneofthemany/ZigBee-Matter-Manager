@@ -13,6 +13,7 @@ import { state } from '../state.js';
 import { deviceType, attrLabel, attrEnum, typeTriggerAttrs } from '../automation-humanize.js';
 import { renderChooser, invalidateChooser } from '../swarm-suggest.js';
 import { createHumanizer, esc, RUN_MODE_LABEL } from '../automation-sentence.js';
+import { readInputs, inputSelectHtml } from './device-inputs.js';
 
 let cachedActuators = [], cachedAttributes = [], cachedAllDevices = [], cachedPresenceUsers = [];
 // JSON destined for a single-quoted HTML attribute. An apostrophe anywhere in
@@ -83,7 +84,7 @@ const hasDevicePanel = pid => String(pid||'').startsWith('wiim:');
 const DEVICE_ACTIONS = [['input','Switch input'],['preset','Play preset'],['sleep','Sleep timer'],['output','Audio output'],['loop','Repeat mode']];
 const DEVICE_OUTPUTS = [[1,'Optical (S/PDIF)'],[2,'Line out (AUX)'],[3,'Coaxial']];
 const DEVICE_LOOPS = [[0,'In order'],[-1,'Repeat all'],[1,'Repeat one'],[2,'Shuffle + repeat']];
-let _devInputs = {};   // player_id -> [{id,label}] read from /api/media/device
+let _devInputs = {};   // player_id -> device-inputs.js cache entry
 const zoneOf = pid => cachedZones.find(z => 'zone:'+z.id === pid) || null;
 const TIDAL_KINDS = [['playlist','Playlist'],['album','Album'],['artist','Artist'],['mix','Mix'],['track','Track']];
 
@@ -1273,8 +1274,7 @@ function _deviceSubHtml(step, sid) {
     if (da === 'input') {
         const ins = _devInputs[step.player_id];
         if (!ins) _aDevInputs(sid, step.player_id);
-        val = `<select class="form-select form-select-sm s-mdevval" data-sid="${sid}" style="width:auto">${
-            ins ? opt(ins.map(i=>[i.id,i.label])) : (v ? `<option value="${v}" selected>${v}</option>` : '<option value="">Loading…</option>')}</select>`;
+        val = inputSelectHtml(ins, v, sid, esc);
     } else if (da === 'output') val = `<select class="form-select form-select-sm s-mdevval" data-sid="${sid}" style="width:auto">${opt(DEVICE_OUTPUTS)}</select>`;
     else if (da === 'loop') val = `<select class="form-select form-select-sm s-mdevval" data-sid="${sid}" style="width:auto">${opt(DEVICE_LOOPS)}</select>`;
     else if (da === 'preset') val = `<input type="number" class="form-control form-control-sm s-mdevval" data-sid="${sid}" min="1" max="12" value="${v ?? 1}" style="width:75px">`;
@@ -1284,18 +1284,23 @@ function _deviceSubHtml(step, sid) {
             DEVICE_ACTIONS.map(([k,l])=>`<option value="${k}" ${da===k?'selected':''}>${l}</option>`).join('')}</select>${val}</div>`;
 }
 
-// The inputs a WiiM has come from the box itself, so the rule can only name
-// one it can be switched to.
+// Redraws the step once its read lands (device-inputs.js holds the read).
 async function _aDevInputs(sid, pid) {
-    if (!pid) return;
-    try {
-        const j = await (await fetch('/api/media/device?player_id=' + encodeURIComponent(pid))).json();
-        _devInputs[pid] = (j.panel && j.panel.input && j.panel.input.options) || [];
-    } catch (e) { _devInputs[pid] = []; }
+    const read = readInputs(_devInputs, pid);
+    if (!read) return;
+    await read;
     const s = _findStepById(sid);
     const box = document.getElementById(`media-sub-${sid}`);
     if (s && box && s.media_action === 'device') { _syncTreeFromDOM(thenTree); _syncTreeFromDOM(elseTree); box.innerHTML = _mediaSubHtml(s, sid); }
 }
+
+window._aDevRetry = sid => {
+    const s = _findStepById(sid); if (!s) return;
+    delete _devInputs[s.player_id];
+    _syncTreeFromDOM(thenTree); _syncTreeFromDOM(elseTree);
+    const box = document.getElementById(`media-sub-${sid}`);
+    if (box) box.innerHTML = _mediaSubHtml(s, sid);
+};
 
 window._aDevAct = (sid, sel) => {
     _syncTreeFromDOM(thenTree); _syncTreeFromDOM(elseTree);

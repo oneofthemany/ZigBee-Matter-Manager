@@ -203,7 +203,9 @@ os.makedirs("logs", exist_ok=True)
 
 log_queue = queue.Queue(-1)
 
-file_handler = RotatingFileHandler('logs/zigbee.log', maxBytes=1024*1024, backupCount=3)
+# A busy hub writes ~1 MB/h; 6 x 10 MB keeps two days, enough to see why a
+# device went silent overnight (docs/mesh-health.md §1).
+file_handler = RotatingFileHandler('logs/zigbee.log', maxBytes=10*1024*1024, backupCount=5)
 console_handler = logging.StreamHandler()
 
 formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(name)s - %(message)s')
@@ -1331,7 +1333,8 @@ register_auth_routes(
 )
 logger.info("Auth subsystem initialised (MFA + lockout + LAN-aware)")
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
+from modules.static_compression import StaticCompression
+app.mount("/static", StaticCompression(StaticFiles(directory="static")), name="static")
 
 
 # Session cookie recording an explicit "I want the manager" choice, so the
@@ -1388,12 +1391,17 @@ async def service_worker():
     version and a fingerprint of static/."""
     import re
     from fastapi.responses import Response
-    from routes.system_routes import _APP_VERSION, static_fingerprint
+    import json
+    from routes.system_routes import _APP_VERSION, static_fingerprint, static_asset_hashes
 
     def _read():
         with open('static/sw.js') as f:
-            return f.read(), static_fingerprint()
-    body, fingerprint = await asyncio.to_thread(_read)
+            return f.read(), static_fingerprint(), static_asset_hashes()
+    body, fingerprint, hashes = await asyncio.to_thread(_read)
+    # Written by the same request as CACHE_NAME, so the name and the map the
+    # worker carries files over by can never disagree.
+    body = body.replace("var ASSET_HASHES = {};",
+                        f"var ASSET_HASHES = {json.dumps(hashes, separators=(',', ':'))};", 1)
     # Any change under static/ — a release, a test deploy, an editor save —
     # changes the worker's bytes, so the browser installs it and `activate`
     # purges the old cache. That is what lets sw.js serve /static cache-first.
