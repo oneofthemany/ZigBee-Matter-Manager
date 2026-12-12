@@ -91,6 +91,30 @@ def register_handler(cluster_id: int):
 INVALID_DATA_TYPE = 0x8D
 
 
+def reporting_statuses(rsp) -> dict:
+    """{attrid: status} from a configure-reporting answer, whatever zigpy gave.
+
+    zigpy 2.x returns {ZCLAttributeDef: Status}; older zigpy a [records] or
+    [[records], ...] list, where a lone record without attrid stands for every
+    attribute (key None). None or an unreadable answer gives {}."""
+    out: dict = {}
+    if isinstance(rsp, dict):
+        for attr_def, status in rsp.items():
+            attrid = getattr(attr_def, "id", attr_def)
+            out[int(attrid) if isinstance(attrid, int) else None] = int(status)
+        return out
+    records = rsp or []
+    if records and isinstance(records[0], list):
+        records = records[0]
+    for rec in records:
+        status = getattr(rec, "status", None)
+        if status is None:
+            continue
+        attrid = getattr(rec, "attrid", None)
+        out[int(attrid) if attrid is not None else None] = int(status)
+    return out
+
+
 
 def device_temperature_c(raw: Any) -> Optional[float]:
     """Device temperature in °C. ZCL 0x0002 and Aqara heartbeats send whole
@@ -384,22 +408,33 @@ class ClusterHandler:
             # Configure reporting if defined — batched so sleepy devices complete in one wake
             report_config = [r for r in self.REPORT_CONFIG if self.attribute_supported(r[0])]
             if report_config:
-                records = {
-                    attr_name: (min_int, max_int, change)
-                    for attr_name, min_int, max_int, change in report_config
-                }
-
                 try:
+                    from zigpy.zcl import ReportingConfig
+                    records = {
+                        self.cluster.find_attribute(attr_name): ReportingConfig(min_int, max_int, change)
+                        for attr_name, min_int, max_int, change in report_config
+                    }
                     async with asyncio.timeout(8.0):
                         result = await self.cluster.configure_reporting_multiple(records)
                     logger.info(
                         f"[{self.device.ieee}] ✅ Batched reporting config for {cluster_name}: "
                         f"{len(records)} attrs, result={result}"
                     )
-                    for rec in result or []:
-                        device_ops.step_status(f"Reporting {cluster_name}/{getattr(rec, 'attrid', '')}",
-                                               getattr(rec, "status", 0),
-                                               cluster=self.cluster_id, attr=getattr(rec, "attrid", None))
+                    statuses = reporting_statuses(result)
+                    for attr_def, cfg in records.items():
+                        status = statuses.get(int(attr_def.id), statuses.get(None, 0))
+                        if status == INVALID_DATA_TYPE:
+                            # The device declares the other signedness (Aqara H2
+                            # active power is uint16): ask again in its own type.
+                            async with asyncio.timeout(4.0):
+                                rsp = await self._report_with_flipped_sign(
+                                    attr_def.name, cfg.min_interval, cfg.max_interval,
+                                    cfg.reportable_change)
+                            if rsp is not None:
+                                retried = reporting_statuses(rsp)
+                                status = retried.get(int(attr_def.id), retried.get(None, status))
+                        device_ops.step_status(f"Reporting {cluster_name}/{attr_def.id}", status,
+                                               cluster=self.cluster_id, attr=int(attr_def.id))
                 except AttributeError:
                     # Older zigpy without configure_reporting_multiple — fall back to per-attr
                     logger.debug(
@@ -412,13 +447,12 @@ class ClusterHandler:
                                 rsp = await self.cluster.configure_reporting(
                                     attr_name, min_int, max_int, change
                                 )
-                            status = next((getattr(r, "status", None) for r in rsp or []), 0)
+                            status = next(iter(reporting_statuses(rsp).values()), 0)
                             if status == INVALID_DATA_TYPE:
                                 async with asyncio.timeout(4.0):
                                     rsp = await self._report_with_flipped_sign(
                                         attr_name, min_int, max_int, change)
-                                status = next((getattr(r, "status", None) for r in rsp or []),
-                                              status)
+                                status = next(iter(reporting_statuses(rsp).values()), status)
                             if status not in (0, None):
                                 logger.info(
                                     f"[{self.device.ieee}] Reporting for {attr_name} refused: "

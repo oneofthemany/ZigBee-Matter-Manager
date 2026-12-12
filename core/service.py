@@ -89,6 +89,7 @@ except Exception as e:
     logging.warning(f"Failed to load ZHA Quirks: {e}")
 
 
+from core.quirk_resolver import quirk_resolver as _quirk_resolver
 from core.naming import NamingMixin
 
 from core.command_router import CommandRouterMixin
