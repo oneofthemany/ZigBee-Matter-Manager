@@ -41,8 +41,8 @@ def _quirk_endpoints():
     with redirect_stderr(io.StringIO()):
         import zhaquirks
         zhaquirks.setup()
-        import zigpy.quirks as zq
-    for models in zq.DEVICE_REGISTRY.registry_v1.values():
+        from zhaquirks.legacy import DEVICE_REGISTRY
+    for models in DEVICE_REGISTRY.registry_v1.values():
         for model, quirks in models.items():
             for q in quirks:
                 rep = getattr(q, "replacement", None) or {}
@@ -58,10 +58,20 @@ def run() -> Checker:
     c.check("the corpus loaded", len(eps) > 500, len(eps))
 
     c.section("the devices that decided the rule order")
+    corpus_models = {m for m, _ids, _prof, _dt in eps}
     for model, want in KNOWN.items():
+        if model not in corpus_models:
+            # zha-quirks 2.x rewrote some quirks as v2 QuirkBuilder quirks, which
+            # patch the real device instead of carrying a replacement signature,
+            # so they aren't in this corpus (VZM31-SN, SP 240 and TRADFRI control
+            # outlet as of 2.5.1).
+            print(f"    skip {model} (v2 quirk: no replacement signature)")
+            continue
         got = {_kind(ids, prof, dt) for m, ids, prof, dt in eps
                if m == model and _kind(ids, prof, dt)}
         c.check(f"{model} is a {want}", got == {want}, got)
+    c.check("most of the named devices are still in the corpus",
+            len(set(KNOWN) & corpus_models) >= 5, sorted(set(KNOWN) & corpus_models))
 
     c.section("invariants across every quirk")
     bad = sorted({m for m, ids, prof, dt in eps

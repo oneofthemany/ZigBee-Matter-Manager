@@ -396,9 +396,6 @@ class ZigbeeService(
 
         self._network_reformed = False
 
-        from modules import zigpy_patches
-        zigpy_patches.apply()
-
         # Robust startup with retries
         for attempt in range(12):
             try:
@@ -419,7 +416,8 @@ class ZigbeeService(
                     )
 
                 self.app = await ControllerApplication.new(
-                    config=conf, auto_form=True, start_radio=True
+                    config=conf, auto_form=True, start_radio=True,
+                    device_resolver=_quirk_resolver(),
                 )
 
                 # zigpy only applies network.key/pan_id when it FORMS a network;
@@ -642,7 +640,10 @@ class ZigbeeService(
         from modules.network_migrate import form_network_with_config
         await app.shutdown()
         await form_network_with_config(app_cls, conf)
-        new_app = await app_cls.new(config=conf, auto_form=True, start_radio=True)
+        new_app = await app_cls.new(
+            config=conf, auto_form=True, start_radio=True,
+            device_resolver=_quirk_resolver(),
+        )
         logger.info("✅ Coordinator re-formed with configured network credentials")
         return new_app
 

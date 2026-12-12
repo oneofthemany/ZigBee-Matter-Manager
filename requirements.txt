@@ -1,12 +1,13 @@
 fastapi
 uvicorn[standard]
-zigpy==1.1.1
-bellows==0.49.0
+zigpy==2.5.2
+bellows==1.3.0
 aiomqtt
 pyyaml
-zha-quirks
+zha-quirks==2.5.1
 pydantic
-zigpy-znp==0.14.3
+zigpy-znp==1.1.2
+zigpy-deconz==1.1.2
 aiohttp
 python-matter-server[server]
 python-multipart

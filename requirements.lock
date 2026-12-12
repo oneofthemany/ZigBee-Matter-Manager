@@ -26,6 +26,7 @@ aiohttp==3.11.11
     #   python-matter-server
     #   uk-fuel-prices-api
     #   zigpy
+    #   zigpy-ziggurat
 aiomqtt==2.5.1
     # via -r requirements.txt
 aiooui==0.1.11
@@ -34,7 +35,9 @@ aiorun==2024.8.1
     # via python-matter-server
 aiosignal==1.4.0
     # via aiohttp
-aiosqlite==0.21.0
+aiospinel==1.3.0
+    # via zigpy-ziggurat
+aiosqlite==0.22.1
     # via zigpy
 annotated-doc==0.0.4
     # via fastapi
@@ -67,11 +70,14 @@ attrs==26.1.0
     #   jsonschema
     #   phonemizer-fork
     #   referencing
+    #   zha
     #   zigpy
 babel==2.18.0
     # via csvw
-bellows==0.49.0
-    # via -r requirements.txt
+bellows==1.3.0
+    # via
+    #   -r requirements.txt
+    #   zha
 bitstring==5.0.0
     # via esptool
 bleak==3.0.2
@@ -110,6 +116,8 @@ click==8.4.2
     # via
     #   bellows
     #   click-log
+    #   esptool
+    #   rich-click
     #   uvicorn
 click-log==0.4.0
     # via bellows
@@ -122,6 +130,8 @@ colorlog==6.10.1
     # via
     #   kokoro-onnx
     #   midea-local
+colorzero==2.0
+    # via gpiozero
 commentjson==0.9.0
     # via aiohomekit
 commonregex==1.5.4
@@ -136,6 +146,7 @@ cryptography==44.0.0
     #   aioesphomeapi
     #   aiohomekit
     #   chacha20poly1305-reuseable
+    #   esptool
     #   home-assistant-chip-core
     #   noiseprotocol
     #   pyatv
@@ -181,11 +192,15 @@ flatbuffers==25.12.19
     #   ai-edge-litert
     #   onnxruntime
 frozendict==2.4.7
-    # via zigpy
+    # via
+    #   zha
+    #   zigpy
 frozenlist==1.8.0
     # via
     #   aiohttp
     #   aiosignal
+gpiozero==2.0.1.post3
+    # via zigpy-zigate
 greeclimate==3.2.0
     # via -r requirements.txt
 h11==0.16.0
@@ -348,9 +363,7 @@ pygments==2.20.0
 pyparsing==3.3.2
     # via rdflib
 pyserial==3.5
-    # via pyserial-asyncio-fast
-pyserial-asyncio-fast==0.16
-    # via zigpy
+    # via esptool
 python-dateutil==2.9.0.post0
     # via
     #   csvw
@@ -362,9 +375,12 @@ python-matter-server==7.0.1
     # via -r requirements.txt
 python-multipart==0.0.32
     # via -r requirements.txt
+pyusb==1.3.1
+    # via zigpy-zigate
 pyyaml==6.0.3
     # via
     #   -r requirements.txt
+    #   esptool
     #   home-assistant-chip-core
     #   uvicorn
 ratelimit==2.2.1
@@ -388,7 +404,9 @@ requests==2.34.2
 rfc3986==1.5.0
     # via csvw
 rich==15.0.0
-    # via home-assistant-chip-core
+    # via
+    #   home-assistant-chip-core
+    #   rich-click
 rich-click==1.9.9
     # via esptool
 rpds-py==2026.5.1
@@ -397,6 +415,12 @@ rpds-py==2026.5.1
     #   referencing
 segments==2.4.0
     # via phonemizer-fork
+serialx==1.15.1
+    # via
+    #   bellows
+    #   zigpy
+setuptools==84.2.1
+    # via colorzero
 shapely==2.1.2
     # via -r requirements.txt
 six==1.17.0
@@ -431,13 +455,14 @@ traitlets==5.15.1
 typing-extensions==4.15.0
     # via
     #   aiosignal
-    #   aiosqlite
+    #   aiospinel
     #   anyio
     #   fastapi
     #   phonemizer-fork
     #   pydantic
     #   pydantic-core
     #   referencing
+    #   serialx
     #   starlette
     #   tidalapi
     #   typing-inspection
@@ -466,6 +491,8 @@ voluptuous==0.16.0
     # via
     #   bellows
     #   zigpy
+    #   zigpy-deconz
+    #   zigpy-zigate
     #   zigpy-znp
 watchfiles==1.2.0
     # via uvicorn
@@ -487,13 +514,32 @@ zeroconf==0.136.2
     #   pyatv
     #   pychromecast
     #   python-matter-server
-zha-quirks==0.0.112
+zha==2.5.2
+    # via zha-quirks
+zha-quirks==2.5.1
     # via -r requirements.txt
-zigpy==1.1.1
+zigpy==2.5.2
     # via
     #   -r requirements.txt
     #   bellows
+    #   zha
     #   zha-quirks
+    #   zigpy-deconz
+    #   zigpy-xbee
+    #   zigpy-zigate
+    #   zigpy-ziggurat
     #   zigpy-znp
-zigpy-znp==0.14.3
-    # via -r requirements.txt
+zigpy-deconz==1.1.2
+    # via
+    #   -r requirements.txt
+    #   zha
+zigpy-xbee==0.22.0
+    # via zha
+zigpy-zigate==0.14.0
+    # via zha
+zigpy-ziggurat==1.3.0
+    # via zha
+zigpy-znp==1.1.2
+    # via
+    #   -r requirements.txt
+    #   zha
