@@ -15,6 +15,8 @@ import time
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from modules.receiver_health import get_receiver_health
+
 from modules.thermal_profile import (
     correct_sensor_reading,
     stratification_offset_c,
@@ -2915,6 +2917,18 @@ class HeatingController:
 
         endpoint = circuit.get("receiver_endpoint")
 
+        # Receiver health (docs/heating-controller.md, "Receiver health"): a
+        # Hive receiver that keeps failing is retried on a back-off instead of
+        # every tick, and one that has gone quiet raises an early warning.
+        if is_hive_receiver and not self.dry_run:
+            health = get_receiver_health()
+            health.check_silence(ieee, circuit.get("name"))
+            if not health.retry_due(ieee):
+                wait = max(0, int((health.next_retry_at(ieee) or 0) - time.time()))
+                return {"sent": False, "reason": "receiver_backoff",
+                        "command": display, "retry_in_sec": wait,
+                        "health": health.snapshot(ieee)}
+
         # Stall recovery: a heat call never seen confirmed after
         # RECEIVER_STALL_RECOVERY_SEC gets an explicit off so the device
         # re-evaluates (bounce off->heat). Once confirmed, a later report is
@@ -2981,7 +2995,10 @@ class HeatingController:
                                                   endpoint_id=endpoint)
                 if not _send_ok(resp):
                     err = _send_error(resp)
-                    logger.error(f"Receiver '{circuit['name']}' setpoint write failed: {err}")
+                    # A Hive receiver's failures are surfaced once by the
+                    # receiver health alert, not as an error per retry.
+                    (logger.warning if is_hive_receiver else logger.error)(
+                        f"Receiver '{circuit['name']}' setpoint write failed: {err}")
                     return {"sent": False, "error": err, "command": display}
                 self._last_command[f"{ieee}:setpoint"] = (target_setpoint, time.time())
                 logger.info(
@@ -3007,7 +3024,8 @@ class HeatingController:
                                           endpoint_id=endpoint)
         if not _send_ok(resp):
             err = _send_error(resp)
-            logger.error(f"Receiver command failed ({display}): {err}")
+            (logger.warning if is_hive_receiver else logger.error)(
+                f"Receiver command failed ({display}): {err}")
             return {"sent": False, "error": err, "command": display}
         self._last_command[ieee] = (target_command, target_value, time.time())
         self._receiver_confirmed.pop(ieee, None)

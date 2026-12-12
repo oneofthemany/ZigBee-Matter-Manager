@@ -4,6 +4,7 @@ Handles command routing, execution, and optimistic state updates.
 """
 import logging
 import asyncio
+import time
 from typing import Dict, Any, List, Optional
 from modules.error_handler import with_retries
 from modules.packet_stats import packet_stats
@@ -64,6 +65,34 @@ class DeviceCommandExecutorMixin:
                     if command == 'motor_calibration':
                         _calibration_not_sent()
             asyncio.create_task(_run())
+
+    def _receiver_name(self) -> str:
+        try:
+            return self.service.friendly_names.get(self.ieee, self.ieee)
+        except Exception:
+            return self.ieee
+
+    async def _await_receiver_write(self, handler, command: str, value) -> bool:
+        """Run a Hive receiver write to completion, bounded by
+        WRITE_TIMEOUT_SEC, and report it to the receiver health tracker."""
+        from modules.receiver_health import get_receiver_health, WRITE_TIMEOUT_SEC
+        error = None
+        ok = False
+        try:
+            result = handler.process_command(command, value)
+            if asyncio.iscoroutine(result):
+                async with asyncio.timeout(WRITE_TIMEOUT_SEC):
+                    result = await result
+            ok = result is not False
+            if not ok:
+                error = "write rejected or failed (see handler logs)"
+        except asyncio.TimeoutError:
+            error = f"no answer within {WRITE_TIMEOUT_SEC:.0f} s"
+        except Exception as e:
+            error = f"{type(e).__name__}: {e}"
+        self.write_fail_streak = 0 if ok else getattr(self, 'write_fail_streak', 0) + 1
+        get_receiver_health().record_write(self.ieee, ok, name=self._receiver_name(), error=error)
+        return ok
 
     def supports_setting(self, name: str) -> bool:
         """Whether this device takes the named setting, by any route: the Aqara
@@ -251,7 +280,19 @@ class DeviceCommandExecutorMixin:
             if not success and command in ['temperature', 'system_mode']:
                 h = get_handler(0x0201)
                 if h:
-                    if hasattr(h, 'process_command'):
+                    if hasattr(h, 'process_command') and getattr(h, 'is_receiver', False):
+                        # Hive receivers are mains-powered and answer at once, so
+                        # the write is awaited and its real result returned: a
+                        # spawned write always looked like success to the heating
+                        # controller, which hid a hung receiver for days
+                        # (docs/heating-controller.md, "Receiver health").
+                        success = await self._await_receiver_write(h, command, value)
+                        if success and command == 'temperature':
+                            optimistic_state['temperature_setpoint'] = float(value)
+                            optimistic_state['occupied_heating_setpoint'] = float(value)
+                            optimistic_state['heating_setpoint'] = float(value)
+                            optimistic_state['target_temp'] = float(value)
+                    elif hasattr(h, 'process_command'):
                         self._spawn_handler_command(h, command, value)
                         success = True
                         if command == 'temperature':
@@ -310,10 +351,25 @@ class DeviceCommandExecutorMixin:
                 except Exception: pass
                 
                 if not is_sleepy:
+                    h201 = get_handler(0x0201)
+                    is_receiver = bool(getattr(h201, 'is_receiver', False))
+
                     async def _delayed_poll():
                         await asyncio.sleep(5)
-                        try: await self.poll()
-                        except Exception: pass
+                        started = time.monotonic()
+                        ok = False
+                        try:
+                            ok = bool(await self.poll())
+                        except Exception:
+                            ok = False
+                        if is_receiver:
+                            # The read-back is the early warning: receivers
+                            # slow down and time out a day or two before they
+                            # hang (docs/heating-controller.md, "Receiver health").
+                            from modules.receiver_health import get_receiver_health
+                            get_receiver_health().record_readback(
+                                self.ieee, time.monotonic() - started, ok,
+                                name=self._receiver_name())
                     asyncio.create_task(_delayed_poll())
 
             return success

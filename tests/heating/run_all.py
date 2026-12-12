@@ -19,7 +19,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 MODULES = ["test_controller", "test_freshness", "test_plan_sync", "test_anomaly_contacts",
-           "test_tick_timestamps", "test_sync_routes"]
+           "test_tick_timestamps", "test_sync_routes", "test_receiver_health"]
 
 
 def main() -> int:

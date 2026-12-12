@@ -396,6 +396,9 @@ class ZigbeeService(
 
         self._network_reformed = False
 
+        from modules import zigpy_patches
+        zigpy_patches.apply()
+
         # Robust startup with retries
         for attempt in range(12):
             try:

@@ -307,6 +307,42 @@ handler uses internally, so both agree on which write protocol is in play.
   receiver does not fight it. Overridable per circuit via
   `receiver_call_setpoint` / `receiver_idle_setpoint`.
 
+### Receiver health
+
+Hive SLR receivers degrade over a day or two and then stop answering, or lose
+their thermostat (solid red light), until they are power-cycled. Their radio
+stays on the mesh, so `last_seen` keeps looking healthy. Seen on Living
+(12-04) and Bed and Bath (12-11, 2026); a power cycle cleared both.
+`modules/receiver_health.py` watches the signals that do show it and raises
+app alerts (the alert bell, source `heating`):
+
+- **Writes are truthful.** A Hive receiver's 0x0201 `temperature` /
+  `system_mode` write is awaited (`device/commands.py`,
+  `_await_receiver_write`, limit `WRITE_TIMEOUT_SEC` = 15 s) instead of
+  spawned in the background. A spawned write always reached the controller as
+  success, so a hung receiver was cached as "heat sent" for days.
+  `_write_atomic` reads the Write Attributes response: a rejected
+  `system_mode` or setpoint fails the write; a rejected hold or hold-duration
+  alone is logged only. A timeout is not retried by attribute ID.
+- **Back-off.** After a failed write the controller waits 5, 10, 20, 40, then
+  every 60 min before trying that receiver again (`BACKOFF_MIN`), instead of
+  every tick. Because a failed write is no longer cached as sent, the
+  off→heat stall bounce no longer fires against a receiver that isn't
+  answering.
+- **"Receiver X needs a power cycle"** (error) after 3 consecutive failed
+  writes or 15 min of failing, whichever comes first. Resolved by the next
+  successful write.
+- **"Receiver X is slowing down"** (warning) when the read-back poll 5 s after
+  a command takes over 2 s or fails, on 2 commands in a row. In the logs this
+  came 1-2 days before each hang. Resolved by the next fast read-back.
+- **"Receiver X has gone quiet"** (warning) when no 0x0201 report or reply has
+  arrived for 30 min (receivers report at least every 300 s). Checked on each
+  controller tick; resolved by the next 0x0201 traffic.
+
+Thresholds are the user's choices (intent form f-921fd4bc). Aqara TRVs and
+other thermostats keep the fire-and-forget write: sleepy valves hold a write
+until their next poll.
+
 ### External-temp push backoff
 
 A TRV whose downlink is dead may still send its own reports, so failures are

@@ -284,6 +284,15 @@ class ThermostatHandler(ClusterHandler):
         if hasattr(value, 'value'):
             value = value.value
 
+        if self.is_receiver:
+            # Any 0x0201 report or reply proves the receiver's ZCL side is
+            # alive; the silence warning keys off this (modules/receiver_health).
+            try:
+                from modules.receiver_health import get_receiver_health
+                get_receiver_health().record_heard(self.device.ieee)
+            except Exception as e:
+                logger.debug(f"[{self.device.ieee}] receiver health update failed: {e}")
+
         parsed_value = self.parse_value(attrid, value)
 
         if attrid in [self.ATTR_LOCAL_TEMP, self.ATTR_INTERNAL_TEMP] and parsed_value == 0:
@@ -363,7 +372,12 @@ class ThermostatHandler(ClusterHandler):
         try:
             result = await self.cluster.write_attributes(attrs_by_name)
             logger.info(f"[{self.device.ieee}] Atomic write result: {result}")
-            return True
+            return self._atomic_write_accepted(result)
+        except asyncio.TimeoutError:
+            # No answer: a second write by ID would only time out again and
+            # double the traffic to a receiver that is already struggling.
+            logger.warning(f"[{self.device.ieee}] Atomic write timed out")
+            return False
         except Exception as e:
             logger.warning(
                 f"[{self.device.ieee}] Named atomic write failed "
@@ -372,10 +386,49 @@ class ThermostatHandler(ClusterHandler):
         try:
             result = await self.cluster.write_attributes(attrs_by_id)
             logger.info(f"[{self.device.ieee}] Atomic write (by ID) result: {result}")
-            return True
+            return self._atomic_write_accepted(result)
         except Exception as e:
-            logger.error(f"[{self.device.ieee}] Atomic write failed: {type(e).__name__}: {e}")
+            # Warning, not error: the receiver health tracker raises the one
+            # user-facing alert for a receiver that keeps failing.
+            logger.warning(f"[{self.device.ieee}] Atomic write failed: {type(e).__name__}: {e}")
             return False
+
+    # A rejected system_mode or setpoint means the command did not take; a
+    # rejected hold or hold-duration on its own is logged but not a failure,
+    # since heating still follows mode and setpoint.
+    _CRITICAL_WRITE_ATTRS = (0x001C, 0x0012)
+
+    def _atomic_write_accepted(self, result) -> bool:
+        """Read the Write Attributes response: one SUCCESS record when every
+        attribute was written, else a record per attribute that was not."""
+        try:
+            # zigpy answers [[record, ...]] or, as a response object, [record, ...].
+            records = result
+            if isinstance(records, (list, tuple)) and records \
+                    and isinstance(records[0], (list, tuple)):
+                records = records[0]
+            if not isinstance(records, (list, tuple)):
+                records = [records]
+            rejected = []
+            for rec in records:
+                status = getattr(rec, "status", rec)
+                if not isinstance(status, int) or status == ZCLStatus.SUCCESS:
+                    # Only a ZCL status code counts; an unknown shape is not
+                    # taken as a rejection.
+                    continue
+                rejected.append((getattr(rec, "attrid", None), status))
+        except Exception as e:
+            logger.debug(f"[{self.device.ieee}] Unreadable write response {result!r}: {e}")
+            return True
+        if not rejected:
+            return True
+        critical = [r for r in rejected
+                    if r[0] is None or r[0] in self._CRITICAL_WRITE_ATTRS]
+        logger.warning(
+            f"[{self.device.ieee}] Receiver rejected attribute(s) {rejected}"
+            + ("; command did not take" if critical else "; mode and setpoint accepted")
+        )
+        return not critical
 
     async def set_target_temperature(self, temperature: float):
         """
