@@ -88,7 +88,7 @@ class _Biquad:
 
 class TherapyStream:
     def __init__(self, tts, mode: str, speech: bool = True,
-                 voice: str = "af_heart", speech_speed: float = 0.75,
+                 voice: str = "af_heart", speech_speed: float = 1.0,
                  pitch: float = 1.0, interval: int = 45,
                  breath: str = "4-7-8"):
         self.cfg = MODES.get(mode) or MODES["relaxation"]

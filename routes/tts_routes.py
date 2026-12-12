@@ -96,7 +96,7 @@ def register_tts_routes(app: FastAPI, get_tts):
 
     @app.get("/api/therapy/stream")
     async def therapy_stream(mode: str = "relaxation", speech: int = 1,
-                             voice: str = "", speed: float = 0.75,
+                             voice: str = "", speed: float = 1.0,
                              pitch: float = 1.0, interval: int = 45,
                              breath: str = "4-7-8"):
         from modules.media.therapy_stream import TherapyStream

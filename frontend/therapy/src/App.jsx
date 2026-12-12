@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { getModeVoice } from "./voices.js";
 
 // Languages covered by the Kokoro-82M voice pack
 const REGIONS = [
@@ -26,33 +27,35 @@ const DEFAULT_MESSAGES = {
   trauma: ["You are safe. Nothing here will harm you.","Feel the ground beneath you. It is solid and steady.","You are in the present moment. Not the past.","Your body is yours. You are in control.","Notice the temperature of the air on your skin.","Listen to the sounds around you. You are here.","You survived. You are still here. That matters.","There is no rush. Move at your own pace.","You deserve gentleness. Especially from yourself.","Safety lives in this moment. Rest here as long as you need."],
 };
 
-// Each mode has a "sweet spot" range that keeps speech therapeutic.
-// Boundaries prevent unrealistic/harmful combinations.
+// Each mode speaks at the voice's natural speed (1.0x); the mode's own voice
+// (voices.js) sets its character. Pitch and reverb keep their per-mode
+// defaults. The user can slow a voice down, but never speed it up (f-b9f2a5d5).
 const VOICE_PROFILE_DEFAULTS = {
-  focus:      { speed: 0.9,  pitch: 1.0,  reverbMix: 0.15, tone: "steady" },
-  relaxation: { speed: 0.75, pitch: 0.95, reverbMix: 0.25, tone: "warm" },
-  meditation: { speed: 0.65, pitch: 0.9,  reverbMix: 0.35, tone: "ethereal" },
-  sleep:      { speed: 0.6,  pitch: 0.85, reverbMix: 0.4,  tone: "whisper" },
-  anxiety:    { speed: 0.78, pitch: 0.95, reverbMix: 0.3,  tone: "grounding" },
-  breathwork: { speed: 0.7,  pitch: 0.95, reverbMix: 0.2,  tone: "rhythmic" },
-  pain:       { speed: 0.7,  pitch: 0.9,  reverbMix: 0.35, tone: "soothing" },
-  emotional:  { speed: 0.72, pitch: 0.95, reverbMix: 0.3,  tone: "gentle" },
-  energy:     { speed: 1.0,  pitch: 1.05, reverbMix: 0.1,  tone: "uplifting" },
-  trauma:     { speed: 0.65, pitch: 0.9,  reverbMix: 0.25, tone: "safe" },
+  focus:      { speed: 1.0, pitch: 1.0,  reverbMix: 0.15, tone: "steady" },
+  relaxation: { speed: 1.0, pitch: 0.95, reverbMix: 0.25, tone: "warm" },
+  meditation: { speed: 1.0, pitch: 0.9,  reverbMix: 0.35, tone: "ethereal" },
+  sleep:      { speed: 1.0, pitch: 0.85, reverbMix: 0.4,  tone: "whisper" },
+  anxiety:    { speed: 1.0, pitch: 0.95, reverbMix: 0.3,  tone: "grounding" },
+  breathwork: { speed: 1.0, pitch: 0.95, reverbMix: 0.2,  tone: "rhythmic" },
+  pain:       { speed: 1.0, pitch: 0.9,  reverbMix: 0.35, tone: "soothing" },
+  emotional:  { speed: 1.0, pitch: 0.95, reverbMix: 0.3,  tone: "gentle" },
+  energy:     { speed: 1.0, pitch: 1.05, reverbMix: 0.1,  tone: "uplifting" },
+  trauma:     { speed: 1.0, pitch: 0.9,  reverbMix: 0.25, tone: "safe" },
 };
 
-// Boundaries keep each mode sounding therapeutic — not robotic or cartoon-like
+// Slider ranges: speed tops out at the natural 1.0x in every mode; pitch and
+// reverb keep each mode sounding therapeutic, not robotic or cartoon-like.
 const VOICE_PROFILE_BOUNDS = {
-  focus:      { speed: [0.7, 1.1],  pitch: [0.85, 1.1],  reverbMix: [0.0, 0.35] },
-  relaxation: { speed: [0.55, 0.9], pitch: [0.8, 1.05],  reverbMix: [0.1, 0.45] },
-  meditation: { speed: [0.5, 0.8],  pitch: [0.75, 1.0],  reverbMix: [0.15, 0.55] },
-  sleep:      { speed: [0.45, 0.75],pitch: [0.7, 0.95],  reverbMix: [0.2, 0.6]  },
-  anxiety:    { speed: [0.6, 0.95], pitch: [0.8, 1.05],  reverbMix: [0.1, 0.45] },
-  breathwork: { speed: [0.55, 0.85],pitch: [0.8, 1.05],  reverbMix: [0.05, 0.4] },
-  pain:       { speed: [0.5, 0.85], pitch: [0.75, 1.0],  reverbMix: [0.15, 0.5] },
-  emotional:  { speed: [0.55, 0.9], pitch: [0.8, 1.05],  reverbMix: [0.1, 0.5]  },
-  energy:     { speed: [0.8, 1.2],  pitch: [0.9, 1.15],  reverbMix: [0.0, 0.25] },
-  trauma:     { speed: [0.45, 0.8], pitch: [0.75, 1.0],  reverbMix: [0.1, 0.45] },
+  focus:      { speed: [0.7, 1.0],  pitch: [0.85, 1.1],  reverbMix: [0.0, 0.35] },
+  relaxation: { speed: [0.55, 1.0], pitch: [0.8, 1.05],  reverbMix: [0.1, 0.45] },
+  meditation: { speed: [0.5, 1.0],  pitch: [0.75, 1.0],  reverbMix: [0.15, 0.55] },
+  sleep:      { speed: [0.45, 1.0], pitch: [0.7, 0.95],  reverbMix: [0.2, 0.6]  },
+  anxiety:    { speed: [0.6, 1.0],  pitch: [0.8, 1.05],  reverbMix: [0.1, 0.45] },
+  breathwork: { speed: [0.55, 1.0], pitch: [0.8, 1.05],  reverbMix: [0.05, 0.4] },
+  pain:       { speed: [0.5, 1.0],  pitch: [0.75, 1.0],  reverbMix: [0.15, 0.5] },
+  emotional:  { speed: [0.55, 1.0], pitch: [0.8, 1.05],  reverbMix: [0.1, 0.5]  },
+  energy:     { speed: [0.8, 1.0],  pitch: [0.9, 1.15],  reverbMix: [0.0, 0.25] },
+  trauma:     { speed: [0.45, 1.0], pitch: [0.75, 1.0],  reverbMix: [0.1, 0.45] },
 };
 
 const MODES = {
@@ -97,33 +100,6 @@ const SESSION_DURATIONS = [
 ];
 
 // Kokoro-82M voice ids: <lang><f|m>_<name> (af_heart = American female "Heart")
-const DEFAULT_VOICES = {
-  "en-US-female": "af_heart",
-  "en-US-male":   "am_michael",
-  "en-GB-female": "bf_emma",
-  "en-GB-male":   "bm_george",
-  "es-ES-female": "ef_dora",
-  "es-ES-male":   "em_alex",
-  "fr-FR-female": "ff_siwis",
-  "fr-FR-male":   "ff_siwis",
-  "hi-IN-female": "hf_alpha",
-  "hi-IN-male":   "hm_omega",
-  "it-IT-female": "if_sara",
-  "it-IT-male":   "im_nicola",
-  "ja-JP-female": "jf_alpha",
-  "ja-JP-male":   "jm_kumo",
-  "pt-BR-female": "pf_dora",
-  "pt-BR-male":   "pm_alex",
-  "zh-CN-female": "zf_xiaobei",
-  "zh-CN-male":   "zm_yunjian",
-  "default":      "af_heart",
-};
-
-function getDefaultVoice(region, gender, override) {
-  if (override) return override;
-  const key = `${region}-${gender}`;
-  return DEFAULT_VOICES[key] || DEFAULT_VOICES[region.slice(0, 5) + `-${gender}`] || DEFAULT_VOICES.default;
-}
 
 function createReverb(ctx, decay) {
   // Delay-network reverb instead of convolver — predictable gain, no noise accumulation
@@ -415,7 +391,7 @@ export default function MusicTherapyServer() {
     const params = new URLSearchParams({
       mode,
       speech: speechEnabled && piperConnected ? "1" : "0",
-      voice: getDefaultVoice(region, voiceGender, piperVoiceOverride),
+      voice: getModeVoice(mode, region, voiceGender, piperVoiceOverride),
       speed: String(vp.speed),
       pitch: String(vp.pitch),
       interval: String(speechInterval),
@@ -481,7 +457,7 @@ export default function MusicTherapyServer() {
   const speak = useCallback(async (text, audioCtx, destNode) => {
     const currentMode = modeRef.current;
     const profile = voiceProfilesRef.current[currentMode] || VOICE_PROFILE_DEFAULTS[currentMode];
-    const voice = getDefaultVoice(regionRef.current, voiceGenderRef.current, piperVoiceOverrideRef.current);
+    const voice = getModeVoice(currentMode, regionRef.current, voiceGenderRef.current, piperVoiceOverrideRef.current);
     const controller = new AbortController();
     ttsAbortRef.current = controller;
 
@@ -895,7 +871,7 @@ export default function MusicTherapyServer() {
                 VOICE — {REGIONS.find(r => r.code === region)?.label || region} · {voiceGender}
               </span>
               <select value={piperVoiceOverride} onChange={e => setPiperVoiceOverride(e.target.value)} style={{ width: "100%", padding: "10px 12px", borderRadius: 8, background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", color: "#e0ddd5", ...SS.mono, fontSize: 10, cursor: "pointer" }}>
-                <option value="" style={{ background: "#1a1a1a" }}>Auto ({getDefaultVoice(region, voiceGender, "")})</option>
+                <option value="" style={{ background: "#1a1a1a" }}>Auto, per mode ({getModeVoice(mode, region, voiceGender, "")})</option>
                 {shown.map((v, i) => <option key={i} value={v.id} style={{ background: "#1a1a1a" }}>{v.label || v.id}</option>)}
               </select>
               {relaxed && <div style={{ ...SS.mono, fontSize: 8, opacity: 0.4, marginTop: 4 }}>No {voiceGender} voice for this language — showing all genders</div>}
@@ -950,7 +926,7 @@ export default function MusicTherapyServer() {
           <div style={{ marginBottom: 14 }}>
             <span style={{ ...SS.label, display: "block", marginBottom: 6 }}>ACTIVE VOICE</span>
             <div style={{ padding: "8px 12px", borderRadius: 8, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)", ...SS.mono, fontSize: 10, color: piperConnected ? config.color : "#e87838", opacity: 0.8 }}>
-              {piperConnected ? `${piperVoiceOverride || getDefaultVoice(region, voiceGender, "")}` : "TTS offline"}
+              {piperConnected ? `${getModeVoice(mode, region, voiceGender, piperVoiceOverride)}` : "TTS offline"}
             </div>
           </div>
 
