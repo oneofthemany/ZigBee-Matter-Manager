@@ -38,6 +38,21 @@ PENDING_PAIRING_SECONDS = 300.0
 DISCOVERY_SETTLE_SECONDS = 4.0
 # What aiohomekit's IP and CoAP transports look for a browser of.
 HAP_TYPES = ("_hap._tcp.local.", "_hap._udp.local.")
+# aiohomekit's first import loads its large generated model tables, which took
+# 5.7 s on the hub; done on the loop thread, it stalled everything after start.
+OFF_LOOP_IMPORTS = ("aiohomekit", "aiohomekit.zeroconf", "zeroconf.asyncio")
+
+
+async def _import_off_loop(*names: str) -> None:
+    """Import the modules not loaded yet in a worker thread, so the loop keeps running.
+
+    An ImportError is raised here, as the plain import would raise it.
+    """
+    import importlib
+    import sys
+    for name in names:
+        if name not in sys.modules:
+            await asyncio.to_thread(importlib.import_module, name)
 
 
 def _u(short: str) -> str:
@@ -251,6 +266,7 @@ class HomeKitController:
         if self._ctl is not None:
             return
         try:
+            await _import_off_loop(*OFF_LOOP_IMPORTS)
             from aiohomekit import Controller
             from zeroconf.asyncio import AsyncZeroconf
         except ImportError as e:
