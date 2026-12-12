@@ -448,6 +448,24 @@ dialog .remember input{accent-color:var(--honey)}
   <div id="accRows" class="muted">&hellip;</div>
   <div id="accFoot" class="muted" style="font-size:.76rem;margin-top:.5rem"></div>
 </section>
+<section class="card"><h2>Profile <span class="hint">&mdash; where a ZMM process spends its CPU (py-spy, sampled without pausing it)</span></h2>
+  <div class="rowline" style="border:0;flex-wrap:wrap;gap:.4rem">
+    <select id="pfProc" aria-label="Process to profile"><option value="">press Load processes</option></select>
+    <select id="pfMode" aria-label="Profile mode">
+      <option value="record">record (flame graph + top functions)</option>
+      <option value="dump">dump (current stacks)</option></select>
+    <label class="muted">seconds <input id="pfSecs" type="number" min="1" max="120" value="30" style="width:4.5rem"></label>
+    <span class="spacer"></span>
+    <button class="btn" onclick="loadProfileTargets(this)">Load processes</button>
+    <button class="btn primary" id="pfRunBtn" onclick="startProfile(this)" disabled>Profile</button>
+  </div>
+  <div id="pfStatus" class="muted" style="margin-top:.3rem"></div>
+  <div class="scroll"><table class="bk">
+    <thead><tr><th>when</th><th>process</th><th>mode</th><th>result</th><th></th></tr></thead>
+    <tbody id="pfRows"></tbody></table></div>
+  <div id="pfView" style="margin-top:.5rem"></div>
+  <div class="muted" style="font-size:.76rem;margin-top:.4rem">Containers from the app image only. The last 10 profiles are kept in <code>data/state/profiles</code>.</div>
+</section>
   <section class="card"><h2>Logs <span class="hint">&mdash; what the host-side update helpers actually did</span></h2>
     <div class="chips muted" id="logbtnsHost">&hellip;</div>
     <pre id="logviewHost" class="term"></pre>
@@ -1185,6 +1203,54 @@ function ago(sec){if(sec==null)return '';
  if(sec<129600)return Math.round(sec/3600)+'h ago';
  return Math.round(sec/86400)+'d ago';}
 let hoFast=0,hoLastChecked=null,hoRelTarget=null,hoLive=null,hoRebootPkgs=[];
+/* Profile — py-spy through the manager. The run list polls only while a run is going. */
+let pfTimer=null;
+async function loadProfileTargets(btn){
+ if(btn){btn.disabled=true;}
+ try{
+  const d=await authGet('/host/profile/targets');if(!d)return;
+  const sel=$('pfProc');sel.innerHTML='';
+  if(!d.available){sel.innerHTML='<option value="">'+esc(d.error||'unavailable')+'</option>';return;}
+  for(const c of d.containers){
+   const g=document.createElement('optgroup');g.label=c.name+(c.error?' ('+c.error+')':'');
+   for(const p of c.processes){const o=document.createElement('option');
+    o.value=c.name+'|'+p.pid;o.textContent=p.pid+'  '+p.cmdline.slice(0,90);g.appendChild(o);}
+   sel.appendChild(g);}
+  $('pfRunBtn').disabled=!sel.value;
+ }finally{if(btn)btn.disabled=false;}}
+async function startProfile(btn){
+ const v=$('pfProc').value;if(!v)return;
+ const [container,pid]=v.split('|');
+ const d=await act('/host/profile/run',{container,pid:+pid,mode:$('pfMode').value,
+  seconds:+$('pfSecs').value},false,btn);
+ if(d&&d.success)loadProfileRuns();}
+function pfWhen(t){return t?new Date(t*1000).toLocaleString():'';}
+async function loadProfileRuns(){
+ clearTimeout(pfTimer);
+ let d=null;try{d=await (await fetch('/host/profile/runs')).json();}catch(e){}
+ if(!d)return;
+ const r=d.running;
+ $('pfStatus').textContent=r?('Profiling '+r.container+' pid '+r.pid+' ('+r.mode+
+  (r.seconds?', '+Math.max(0,Math.round(r.started+r.seconds-Date.now()/1000))+' s left':'')+')…'):'';
+ $('pfRows').innerHTML=d.runs.map(m=>'<tr><td>'+esc(pfWhen(m.started))+'</td><td>'+
+  esc(m.container+' '+m.pid+' '+(m.cmdline||'').slice(0,50))+'</td><td>'+esc(m.mode+(m.seconds?' '+m.seconds+' s':''))+
+  '</td><td>'+esc(m.status==='done'?(m.samples!=null?m.samples+' samples':'done'):(m.error||m.status))+'</td><td>'+
+  (m.artifacts||[]).map(a=>'<button class="btn" onclick="showProfile(\''+esc(m.id)+'\',\''+a+'\')">'+esc(a)+'</button>').join(' ')+
+  '</td></tr>').join('')||'<tr><td colspan="5" class="muted">no profiles yet</td></tr>';
+ if(r)pfTimer=setTimeout(loadProfileRuns,3000);}
+async function showProfile(id,name){
+ const t=await tok();if(!t)return;
+ const r=await fetch('/host/profile/runs/'+encodeURIComponent(id)+'/'+name,{headers:{'Authorization':'Bearer '+t}});
+ if(r.status===401){dropTok();toast('Token rejected — you will be asked again','err');return;}
+ if(!r.ok){toast('HTTP '+r.status,'err');return;}
+ const v=$('pfView');
+ if(name==='flamegraph.svg'){const u=URL.createObjectURL(await r.blob());
+  v.innerHTML='<a href="'+u+'" target="_blank" rel="noopener">open full size</a><div style="overflow:auto"><img alt="flame graph" src="'+u+'" style="max-width:none"></div>';}
+ else if(name==='top.json'){const j=await r.json();
+  v.innerHTML='<div class="muted">'+j.samples+' samples, by own time</div><div class="scroll"><table class="bk"><thead><tr><th>function</th><th>self %</th><th>total %</th></tr></thead><tbody>'+
+   j.by_self.map(x=>'<tr><td><code>'+esc(x.function)+'</code></td><td>'+x.self_pct+'</td><td>'+x.total_pct+'</td></tr>').join('')+'</tbody></table></div>';}
+ else v.innerHTML='<pre class="term">'+esc(await r.text())+'</pre>';}
+loadProfileRuns();
 async function checkHostNow(btn){
  const d=await act('/host/os-updates/refresh',null,false,btn);
  if(d&&d.success)hoFast=24;}

@@ -18,7 +18,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                StreamingResponse)
 
 from manager import (accelerators, backups, beekeeper, containers, go2rtc, host, images,
-                     logs, ollama, recorder, recovery, upgrade, watchdog, vision)
+                     logs, ollama, profiler, recorder, recovery, upgrade, watchdog, vision)
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s - %(levelname)s - %(name)s - %(message)s")
@@ -509,6 +509,46 @@ async def host_reboot(authorization: str = Header(default="")):
     ok, msg = host.request_reboot()
     return JSONResponse({"success": ok, "message" if ok else "error": msg},
                         status_code=200 if ok else 409)
+
+
+# CPU profiling of the ZMM Python processes (py-spy through the runtime socket)
+# Everything but the run list needs the token: process command lines can carry
+# secrets, and a profile shows the code's internals.
+
+@app.get("/host/profile/targets")
+async def host_profile_targets(authorization: str = Header(default="")):
+    if not upgrade.check_token(authorization):
+        return _unauthorized()
+    return await profiler.targets()
+
+
+@app.get("/host/profile/runs")
+async def host_profile_runs():
+    return profiler.list_runs()
+
+
+@app.post("/host/profile/run")
+async def host_profile_run(data: dict = Body(default={}),
+                           authorization: str = Header(default="")):
+    if not upgrade.check_token(authorization):
+        return _unauthorized()
+    data = data or {}
+    status, body = await profiler.start(str(data.get("container") or ""), data.get("pid"),
+                                        str(data.get("mode") or "record"), data.get("seconds"))
+    return JSONResponse(body, status_code=status)
+
+
+@app.get("/host/profile/runs/{run_id}/{name}")
+async def host_profile_artifact(run_id: str, name: str,
+                                authorization: str = Header(default="")):
+    if not upgrade.check_token(authorization):
+        return _unauthorized()
+    found = profiler.artifact(run_id, name)
+    if not found:
+        return JSONResponse({"success": False, "error": "no such profile file"},
+                            status_code=404)
+    path, media = found
+    return FileResponse(path, media_type=media, filename=f"{run_id}-{name}")
 
 
 # Disaster recovery (CP2b) — replaces the in-app recovery_server

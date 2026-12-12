@@ -13,6 +13,8 @@ python-matter-server[server]
 python-multipart
 duckdb
 httpx
+# CPU profiling of the running processes from the manager's Host tab (manager/profiler.py).
+py-spy==0.4.4
 uk-fuel-prices-api
 tzdata
 aiohttp>=3.9

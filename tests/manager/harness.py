@@ -67,6 +67,9 @@ class FakeRuntime:
         self.refuse_delete: Dict[str, int] = {}     # ref -> status code to answer with
         self.posts: List[Dict[str, Any]] = []       # every POST: path, query, body
         self.on_post = None                         # optional hook(path) -> extra fields to record
+        # exec: on_exec(container, cmd) -> (exit code, stdout bytes, stderr bytes)
+        self.on_exec = None
+        self.execs: Dict[str, Dict[str, Any]] = {}  # exec id -> {container, cmd, code}
         self._dir = tempfile.TemporaryDirectory()
         self.sock = os.path.join(self._dir.name, "runtime.sock")
         rt = self
@@ -93,6 +96,9 @@ class FakeRuntime:
                 if path == "/containers/json":
                     return self._send(200, rt.containers)
                 parts = path.strip("/").split("/")
+                if len(parts) == 3 and parts[0] == "exec" and parts[1] in rt.execs:
+                    return self._send(200, {"ExitCode": rt.execs[parts[1]].get("code"),
+                                            "Running": False})
                 if len(parts) == 3 and parts[0] == "containers":
                     name = unquote(parts[1])
                     if parts[2] == "json" and name in rt.inspect:
@@ -111,6 +117,25 @@ class FakeRuntime:
                 rt.posts.append(rec)
                 if u.path == "/containers/create":
                     return self._send(201, {"Id": "new-container"})
+                parts = u.path.strip("/").split("/")
+                if len(parts) == 3 and parts[0] == "containers" and parts[2] == "exec":
+                    eid = f"exec{len(rt.execs) + 1}"
+                    rt.execs[eid] = {"container": unquote(parts[1]), "cmd": (body or {}).get("Cmd")}
+                    return self._send(201, {"Id": eid})
+                if len(parts) == 3 and parts[0] == "exec" and parts[2] == "start" and parts[1] in rt.execs:
+                    ex = rt.execs[parts[1]]
+                    code, out, err = rt.on_exec(ex["container"], ex["cmd"]) if rt.on_exec else (0, b"", b"")
+                    ex["code"] = code
+                    data = b""
+                    for kind, chunk in ((1, out), (2, err)):
+                        if chunk:
+                            data += bytes([kind, 0, 0, 0]) + len(chunk).to_bytes(4, "big") + chunk
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/vnd.docker.raw-stream")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 return self._send(204)
 
             def do_DELETE(self):

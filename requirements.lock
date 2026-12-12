@@ -360,6 +360,8 @@ pygments==2.20.0
     #   ipython
     #   ipython-pygments-lexers
     #   rich
+py-spy==0.4.4
+    # via -r requirements.txt
 pyparsing==3.3.2
     # via rdflib
 pyserial==3.5
