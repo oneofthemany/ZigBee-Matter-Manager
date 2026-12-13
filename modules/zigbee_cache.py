@@ -2,7 +2,7 @@
 DuckDB-backed persistent device cache, in its own file so there is no schema
 collision with telemetry.duckdb.
 
-Index creation is DuckDB-version-tolerant, every failure logs a full traceback
+Every failure logs a full traceback
 so a route 500 points at the failing line, numeric conversion handles
 bool/int/float/Decimal/zigpy types, and None is never stringified — missing
 attributes return NULL.
@@ -35,12 +35,33 @@ def _get_db():
     global _db
     if _db is None:
         import duckdb
+        from modules.duckdb_guard import connect
         os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-        _db = duckdb.connect(DB_PATH)
+        _db = connect(DB_PATH)
         logger.info(f"Zigbee cache DB opened: {DB_PATH} (duckdb {duckdb.__version__})")
     return _db
 
 
+# The shared connection belongs to the loop thread; a DuckDB connection is not
+# thread-safe, so worker-thread entry points run on a cursor of their own.
+_cursor: ContextVar = ContextVar("zigbee_cache_cursor", default=None)
+
+
+def _on_own_cursor(fn):
+    """Run fn's statements on a fresh cursor, closed when fn returns."""
+    def wrapper(*args, **kwargs):
+        cur = _get_db().cursor()
+        token = _cursor.set(cur)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _cursor.reset(token)
+            cur.close()
+    wrapper.__name__, wrapper.__doc__ = fn.__name__, fn.__doc__
+    return wrapper
+
+
+@_on_own_cursor
 def warm():
     """Open the DB and create the schema (seconds on first touch after boot).
 
@@ -53,12 +74,11 @@ def warm():
     whole open, so callers must surface the failure rather than assume the
     cache is ready.
     """
-    db = _get_db()
     _init_schema()
     read_facts_table()      # the first device list after a restart reads it all; warm its pages
     # DuckDB imports pandas on the first execute that binds parameters: seconds
     # from a cold disk, and process-wide, so paying it here spares the loop.
-    db.execute("SELECT ?", [0]).fetchall()
+    _cursor.get().execute("SELECT ?", [0]).fetchall()
 
 
 def _safe_execute(sql: str, params=None, *, context: str = ""):
@@ -66,7 +86,9 @@ def _safe_execute(sql: str, params=None, *, context: str = ""):
     Execute a SQL statement and log a full traceback on any failure.
     Returns the cursor on success, None on failure.
     """
-    db = _get_db()
+    db = _cursor.get()
+    if db is None:
+        db = _get_db()
     try:
         return db.execute(sql, params) if params is not None else db.execute(sql)
     except Exception as e:
@@ -140,17 +162,11 @@ def _init_schema():
         )
     """, context="create attribute_history")
 
-    # Indexes — version-tolerant. Any failure is logged but non-fatal.
-    _safe_execute(
-        "CREATE INDEX IF NOT EXISTS idx_attr_hist_device_ts "
-        "ON attribute_history(ieee, ts)",
-        context="create idx_attr_hist_device_ts"
-    )
-    _safe_execute(
-        "CREATE INDEX IF NOT EXISTS idx_attr_hist_lookup "
-        "ON attribute_history(ieee, endpoint_id, cluster_id, attribute_id, ts)",
-        context="create idx_attr_hist_lookup"
-    )
+    # No secondary indexes: a few thousand rows scan in milliseconds, and an index
+    # damaged by a kill invalidates the whole file on the next prune (duckdb#26106).
+    # Dropping them also repairs a file already damaged that way.
+    for name in ("idx_attr_hist_device_ts", "idx_attr_hist_lookup"):
+        _safe_execute(f"DROP INDEX IF EXISTS {name}", context=f"drop {name}")
 
     # Evidence for device recognition (docs/device-profiles.md §2). One row
     # per (endpoint, subject, source); endpoint 0 holds whole-device facts.
@@ -325,6 +341,7 @@ def _record_answered(ieee, endpoint_id, cluster_id, attributes, manufacturer_cod
         logger.debug(f"[{ieee}] answered facts not recorded: {e}")
 
 
+@_on_own_cursor
 def backfill_answered_facts() -> int:
     """Devices discovered before discovery fed the fact store: turn their
     device_attributes rows into answered facts, once. Returns devices done."""
@@ -803,6 +820,7 @@ def purge_device(ieee) -> None:
                       [str(ieee)], context=f"purge {table}")
 
 
+@_on_own_cursor
 def prune_history(retention_days=30) -> int:
     """Drop history rows past retention. Returns the number deleted."""
     _init_schema()

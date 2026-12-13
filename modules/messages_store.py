@@ -21,6 +21,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import duckdb
 
+from modules.duckdb_guard import connect
+
 logger = logging.getLogger("modules.messages")
 
 DB_PATH = Path("./data/messages.duckdb")
@@ -82,7 +84,7 @@ class MessageStore:
         """Worker-thread only."""
         if self._con is None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._con = duckdb.connect(str(self.db_path))
+            self._con = connect(self.db_path)
             for stmt in _SCHEMA.strip().split(";"):
                 if stmt.strip():
                     self._con.execute(stmt)

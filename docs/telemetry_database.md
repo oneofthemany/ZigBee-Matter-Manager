@@ -340,6 +340,40 @@ on its own when it can. If the WAL is growing without bound, that is a signal
 the database needs rebuilding, not a signal to force the operation that is
 failing on it.
 
+### Crash-safe indexes (the other DuckDB files)
+
+DuckDB 1.4 to 1.5 has a bug that bites after any unclean exit, such as a
+watchdog `os._exit`, a SIGKILL or a container stop timeout: the next open
+replays the WAL, and the first checkpoint after that writes ART indexes
+(secondary indexes, keys) **without the replayed rows** (duckdb#26106,
+#26828). The rows stay in the table but index lookups miss them, and a later
+`DELETE` or `UPDATE` of them is FATAL and invalidates the file until restart.
+The bad state is saved, so it comes back after every restart.
+
+A `CHECKPOINT` straight after the replay keeps the indexes whole.
+`modules/duckdb_guard.connect()` opens a file and runs that one checkpoint
+when a non-empty WAL was waiting, from a worker thread. A failed checkpoint is
+logged and the connection is returned as it is.
+
+| File | Guarded | Why |
+|---|---|---|
+| `zigbee_cache`, `logbook`, `journeys`, `geocode`, `messages`, `fuel_prices` | yes | secondary indexes or keys |
+| `telemetry`, `system_metrics`, `octopus` | **no** | the rule above: a forced checkpoint can turn dormant damage into a boot-time outage |
+| `media/sync/*` | no | no indexes or keys |
+
+For files damaged before the guard existed:
+
+- `zigbee_cache` no longer has the two `attribute_history` indexes (the table
+  holds a few thousand rows, so scans are fast). Dropping them on open
+  repairs a file that already has the damage.
+- `geocode` calls `duckdb_guard.heal_indexes()` on open. It compares a few
+  sampled lookups through each `postal_codes` index with a plain scan, and
+  rebuilds the indexes only if they disagree.
+
+To check a copy of a file by hand, run a committed `DELETE` of each indexed
+table **on a throwaway copy**. DuckDB removes index entries at commit, so a
+rolled-back `DELETE` finds nothing wrong.
+
 ### Quarantine, not deletion
 
 An unreplayable WAL is labelled "unreplayable", not "corrupt": the usual cause

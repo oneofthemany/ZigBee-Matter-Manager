@@ -116,9 +116,9 @@ class Logbook:
     # Worker thread
     def _ensure_open(self):
         if self._con is None:
-            import duckdb
+            from modules.duckdb_guard import connect
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._con = duckdb.connect(str(self.db_path))
+            self._con = connect(self.db_path)
             for stmt in _SCHEMA.strip().split(";"):
                 if stmt.strip():
                     self._con.execute(stmt)

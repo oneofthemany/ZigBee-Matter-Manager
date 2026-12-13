@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 import duckdb
 
 from modules.config_yaml import update_block
+from modules.duckdb_guard import connect, heal_indexes
 
 logger = logging.getLogger("modules.geocode")
 
@@ -266,10 +267,15 @@ class Geocoder:
 
     def _open(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._con = duckdb.connect(str(self.db_path))
+        self._con = connect(self.db_path)
         for stmt in _SCHEMA.strip().split(";"):
             if stmt.strip():
                 self._con.execute(stmt)
+        try:
+            heal_indexes(self._con, "postal_codes",
+                         {"idx_postal_code": "code_norm", "idx_postal_place": "place_norm"})
+        except Exception as e:                            # noqa: BLE001
+            logger.error(f"Geocoder index check failed: {e}")
 
     def _close(self) -> None:
         if self._con is not None:

@@ -26,6 +26,8 @@ from typing import Any, Dict, List, Optional
 
 import duckdb
 
+from modules.duckdb_guard import connect
+
 logger = logging.getLogger("modules.fuel.history")
 
 DB_PATH = Path("./data/fuel_prices.duckdb")
@@ -80,7 +82,7 @@ class FuelHistoryManager:
         """Worker-thread only. Opens the DB, migrates it, purges old rows once."""
         if self._con is None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._con = duckdb.connect(str(self.db_path))
+            self._con = connect(self.db_path)
             self._con.execute(_SCHEMA)
             _migrate(self._con)
             self._con.execute(

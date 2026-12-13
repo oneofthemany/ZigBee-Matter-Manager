@@ -177,6 +177,16 @@ Edit `/etc/logrotate.d/zigbee-gateway` to customize:
    - Look for "✅ HANDLER" or "✅ COMMAND" log entries
    - Ensure the appropriate handler is triggered
 
+### Device cache errors: "database has been invalidated"
+
+Every `zigbee_cache` read and write fails with `FATAL Error: Failed: database
+has been invalidated`, and the first error in the log is `Failed to delete all
+rows from index` from `prune history`. A DuckDB index lost rows after an
+unclean exit (see `telemetry_database.md`, "Crash-safe indexes"). Restart the
+app: opening the cache drops the damaged indexes, and the next prune succeeds.
+If you only restart, an older build fails again about 6 hours later, at the
+next prune.
+
 ### Debug Logs Growing Too Large
 
 1. **Disable debugging** when not needed
