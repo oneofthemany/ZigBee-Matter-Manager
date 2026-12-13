@@ -169,7 +169,7 @@ async function loadEarlier() {
 }
 
 const OUTCOMES = {
-    NO_MATCH: 'conditions not met', PREREQ_FAIL: 'prerequisites not met', BLOCKED: 'in cooldown',
+    NO_MATCH: 'conditions not met', PREREQ_FAIL: 'prerequisites not met', BLOCKED: 'in cooldown', DEFERRED: 'in cooldown, re-checked when it ends',
     SUSTAIN_WAIT: 'waiting for the condition to hold', DISABLED: 'rule disabled',
 };
 

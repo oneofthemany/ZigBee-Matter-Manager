@@ -2274,7 +2274,7 @@ async function _loadTr() {
             let cl='text-muted';
             if(r==='SUCCESS'||r.includes('FIRING')||r==='COMPLETE'||r==='WAIT_MET'||r==='GATE_PASS'||r==='IF_TRUE'||r==='PARALLEL_DONE'||r==='REPEAT_DONE')cl='text-success';
             else if(r.includes('FAIL')||r.includes('ERROR')||r==='EXCEPTION'||r.includes('MISSING')||r==='CMD_FAIL')cl='text-danger';
-            else if(r==='BLOCKED'||r==='SUSTAIN_WAIT'||r==='DELAY'||r==='WAITING'||r==='RUN_SKIPPED'||r==='QUEUE_FULL')cl='text-warning';
+            else if(r==='BLOCKED'||r==='DEFERRED'||r==='SUSTAIN_WAIT'||r==='DELAY'||r==='WAITING'||r==='RUN_SKIPPED'||r==='QUEUE_FULL')cl='text-warning';
             else if(r==='CANCELLED'||r==='WAIT_TIMEOUT'||r==='IF_FALSE'||r==='QUEUED'||r==='DEQUEUED')cl='text-info';
             h+=`<div class="border-bottom py-1 ${cl}"><span class="text-muted">${ts}</span> <span class="badge bg-dark">${e.phase||''}</span> <span class="badge bg-secondary">${r}</span> `;
             if(e.rule_id&&e.rule_id!=='-')h+=`<code>${e.rule_id}</code> `;

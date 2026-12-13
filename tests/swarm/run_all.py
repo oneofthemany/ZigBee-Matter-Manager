@@ -27,7 +27,7 @@ if str(HERE) not in sys.path:
 
 MODULES = ["test_resolver", "test_network", "test_virtual", "test_stigmergy",
            "test_suggestions", "test_offers", "test_multi_source",
-           "test_sustain_and_groups", "test_run_modes",
+           "test_sustain_and_groups", "test_cooldown_deferral", "test_run_modes",
            "test_change_and_offline", "test_templates_and_repeat",
            "test_final_gaps", "test_swarm_expansion", "test_swarm_workers",
            "test_real_house", "test_daylight_lights", "test_alike_targets",

@@ -254,6 +254,8 @@ class AutomationEngine:
         # rule_id -> the task that re-evaluates the rule when its soonest
         # pending sustain runs out. See _schedule_sustain_recheck.
         self._sustain_timers: Dict[str, asyncio.Task] = {}
+        # rule_id -> the task that re-reads a change its cooldown deferred.
+        self._cooldown_timers: Dict[str, asyncio.Task] = {}
         # (device, attribute) -> recent (time, value) readings, kept only for
         # attributes a rises/falls condition watches, as far back as its window.
         self._history: Dict[tuple, deque] = {}
@@ -356,9 +358,10 @@ class AutomationEngine:
         """Stop background tasks."""
         if self._state_save_pending:
             self._save_rule_states()
-        for task in list(self._sustain_timers.values()):
+        for task in [*self._sustain_timers.values(), *self._cooldown_timers.values()]:
             task.cancel()
         self._sustain_timers.clear()
+        self._cooldown_timers.clear()
         if self._time_scheduler_task:
             self._time_scheduler_task.cancel()
             try:
@@ -1499,6 +1502,24 @@ class AutomationEngine:
                         conditions=cond_results, prerequisites=prereq_results,
                         condition_logic=logic)
 
+        # A momentary rule fires on the update itself, so there is nothing to
+        # re-read later; it keeps the plain cooldown below.
+        momentary = edge or any(c.get("attribute") in EVENT_ATTRS
+                                for c in iter_leaf_conditions(conditions))
+        cooldown = rule.get("cooldown", DEFAULT_COOLDOWN)
+        remaining = cooldown - (now - self._cooldowns.get(rule_id, 0))
+
+        # COOLDOWN, before the state is recorded: a sensor holding a value
+        # does not report it again, so a change recorded but not fired would be
+        # lost. It stays pending and is re-read once the cooldown ends.
+        if (not momentary and remaining > 0 and prev_state != new_state
+                and not (prev_state is None and new_state == "unmatched")):
+            wait = self._schedule_cooldown_recheck(rule_id, remaining)
+            self._trace(rule_id, "cooldown", "DEFERRED",
+                        f"Cooldown {cooldown - remaining:.1f}s < {cooldown}s: "
+                        f"{prev_state or 'init'}→{new_state} re-checked in {wait:.1f}s")
+            return
+
         # TRANSITION
         self._rule_states[rule_id] = new_state
         if prev_state != new_state:
@@ -1522,12 +1543,9 @@ class AutomationEngine:
                         f"Initial: unmatched — {rule_name}", level="DEBUG")
             return
 
-        # Cooldown
-        cooldown = rule.get("cooldown", DEFAULT_COOLDOWN)
-        elapsed = now - self._cooldowns.get(rule_id, 0)
-        if elapsed < cooldown:
+        if remaining > 0:
             self._trace(rule_id, "cooldown", "BLOCKED",
-                        f"Cooldown {elapsed:.1f}s < {cooldown}s")
+                        f"Cooldown {cooldown - remaining:.1f}s < {cooldown}s")
             return
 
         self._cooldowns[rule_id] = now
@@ -1561,8 +1579,7 @@ class AutomationEngine:
         # Momentary triggers (a button press, a boundary crossing) have to
         # re-arm: they are never "still true", so without this the second
         # press — or the second arrival — would look like no transition.
-        if edge or any(c.get("attribute") in EVENT_ATTRS
-                           for c in iter_leaf_conditions(conditions)):
+        if momentary:
             self._rule_states[rule_id] = "unmatched"
             self._persist_states_soon()
 
@@ -1957,6 +1974,7 @@ class AutomationEngine:
         for k in [k for k in self._sustain_tracker if k.startswith(prefix)]:
             del self._sustain_tracker[k]
         self._cancel_sustain_recheck(rule_id)
+        self._cancel_cooldown_recheck(rule_id)
 
     async def _sustain_recheck(self, rule_id, delay) -> None:
         await asyncio.sleep(delay)
@@ -1964,6 +1982,32 @@ class AutomationEngine:
         # the next re-check and must not cancel this one to do it.
         if self._sustain_timers.get(rule_id) is asyncio.current_task():
             del self._sustain_timers[rule_id]
+        self._reevaluate_as_it_stands(rule_id, "Sustain")
+
+    def _schedule_cooldown_recheck(self, rule_id, remaining) -> float:
+        """Re-evaluate the rule once its cooldown ends; one timer per rule."""
+        delay = max(0.0, remaining) + SUSTAIN_RECHECK_SLACK
+        self._cancel_cooldown_recheck(rule_id)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return delay                    # no loop to wait on (a sync caller)
+        self._cooldown_timers[rule_id] = loop.create_task(
+            self._cooldown_recheck(rule_id, delay))
+        return delay
+
+    def _cancel_cooldown_recheck(self, rule_id) -> None:
+        task = self._cooldown_timers.pop(rule_id, None)
+        if task and not task.done():
+            task.cancel()
+
+    async def _cooldown_recheck(self, rule_id, delay) -> None:
+        await asyncio.sleep(delay)
+        if self._cooldown_timers.get(rule_id) is asyncio.current_task():
+            del self._cooldown_timers[rule_id]
+        self._reevaluate_as_it_stands(rule_id, "Cooldown")
+
+    def _reevaluate_as_it_stands(self, rule_id, why) -> None:
         rule = self._find_rule(rule_id)
         if not rule or not rule.get("enabled", True):
             return
@@ -1975,7 +2019,7 @@ class AutomationEngine:
         except Exception as e:                          # noqa: BLE001
             self._stats["errors"] += 1
             self._trace(rule_id, "evaluate", "EXCEPTION",
-                        f"Sustain re-check failed: {e}", level="ERROR",
+                        f"{why} re-check failed: {e}", level="ERROR",
                         traceback=traceback.format_exc())
 
     @classmethod

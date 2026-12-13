@@ -46,6 +46,21 @@ was already true before a restart therefore does **not** run THEN again; one
 whose conditions stopped holding while the hub was down runs ELSE on its first
 evaluation, catching up. Only brand-new rules start at `init`.
 
+#### Cooldown
+
+A rule's **cooldown** (default 5 s) is the least time between two firings. A
+transition that arrives inside it is not lost: the rule keeps its previous
+state, the trace shows `cooldown DEFERRED`, and the rule is evaluated again the
+moment the cooldown ends, reading every device as it stands. A sensor holding a
+value doesn't report it again, so this is what turns the lights back on when
+someone walks in seconds after the motion cleared. If the conditions have
+flipped back by then, nothing fires.
+
+Momentary triggers (a button `action`, a zone crossing, a change trigger) fire on
+the update itself, so one inside the cooldown is dropped (`cooldown BLOCKED`).
+A pending re-check is dropped when the rule is disabled, deleted or its
+conditions are edited.
+
 ### Rule Structure
 
 Every automation rule consists of four parts:
@@ -752,7 +767,7 @@ as a hang.
 
 ## Tips
 
-- **Cooldown** prevents rapid re-firing. Set it based on how quickly your sensor re-triggers (motion sensors: 5-10s, contact sensors: 1-2s).
+- **Cooldown** prevents rapid re-firing. Set it based on how quickly your sensor re-triggers (motion sensors: 5-10s, contact sensors: 1-2s). A change inside it waits for the cooldown to end rather than being dropped (see [Cooldown](#cooldown)), so a longer cooldown delays the lights rather than missing someone.
 - **Prerequisites** let you create context-aware rules without duplicating conditions across multiple rules.
 - **Zone** beats a `place` equality check whenever you care about the *moment* someone arrives or leaves rather than where they currently are — and it's the only way to act on a departure without an ELSE.
 - **Match ANY (OR)** collapses "one rule per value" duplicates into a single rule — and the ELSE sequence then means "none of them are true", which is usually what you want for a leaving/away action.
