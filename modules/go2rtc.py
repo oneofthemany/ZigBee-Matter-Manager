@@ -113,7 +113,8 @@ def write_config(s: Optional[Dict[str, Any]] = None) -> Path:
 
 async def _httpx(method: str, url: str, params=None, auth=None, raw: bool = False) -> Tuple[int, Any]:
     import httpx
-    async with httpx.AsyncClient(timeout=TIMEOUT_S) as cx:
+    from modules.http_tls import ssl_context
+    async with httpx.AsyncClient(timeout=TIMEOUT_S, verify=ssl_context()) as cx:
         r = await cx.request(method, url, params=params, auth=auth)
     if raw:
         return r.status_code, r.content

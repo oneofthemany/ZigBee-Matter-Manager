@@ -33,7 +33,8 @@ class RecorderError(Exception):
 
 async def _httpx(method: str, url: str, token: str, body=None, content=None) -> Tuple[int, Any]:
     import httpx
-    async with httpx.AsyncClient(timeout=10) as cx:
+    from modules.http_tls import ssl_context
+    async with httpx.AsyncClient(timeout=10, verify=ssl_context()) as cx:
         r = await cx.request(method, url, json=body, content=content,
                              headers={"Authorization": f"Bearer {token}"})
     try:

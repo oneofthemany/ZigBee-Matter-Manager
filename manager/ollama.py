@@ -16,6 +16,7 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 from manager import containers
+from manager.uds import ssl_context, uds_transport
 
 logger = logging.getLogger("manager.ollama")
 
@@ -95,7 +96,7 @@ async def _api_get(path: str, timeout: float = 5.0) -> Optional[Any]:
     """GET {OLLAMA_URL}{path} → parsed JSON, or None on any failure."""
     try:
         import httpx
-        async with httpx.AsyncClient(timeout=timeout) as cx:
+        async with httpx.AsyncClient(timeout=timeout, verify=ssl_context()) as cx:
             r = await cx.get(f"{OLLAMA_URL}{path}")
             return r.json() if r.status_code == 200 else None
     except Exception:
@@ -106,7 +107,7 @@ async def is_healthy() -> bool:
     """Watchdog health probe: the Ollama API answers /api/version."""
     try:
         import httpx
-        async with httpx.AsyncClient(timeout=2.0) as cx:
+        async with httpx.AsyncClient(timeout=2.0, verify=ssl_context()) as cx:
             r = await cx.get(f"{OLLAMA_URL}/api/version")
             return r.status_code == 200
     except Exception:
@@ -124,7 +125,7 @@ async def _image_info(image_id: str) -> Dict[str, Any]:
     if sock:
         try:
             import httpx
-            transport = httpx.AsyncHTTPTransport(uds=sock)
+            transport = uds_transport(sock)
             async with httpx.AsyncClient(transport=transport, base_url="http://d",
                                          timeout=10.0) as cx:
                 r = await cx.get(f"/images/{image_id}/json")
@@ -212,7 +213,7 @@ async def _run_model_pull(model: str):
     _job_start("pull", f"ollama pull {model}", model=model)
     try:
         import httpx
-        async with httpx.AsyncClient(timeout=None) as cx:
+        async with httpx.AsyncClient(timeout=None, verify=ssl_context()) as cx:
             async with cx.stream("POST", f"{OLLAMA_URL}/api/pull",
                                  json={"name": model}) as resp:
                 if resp.status_code >= 400:
@@ -237,7 +238,7 @@ async def delete_model(model: str) -> Tuple[bool, str]:
         return False, "Invalid model name."
     try:
         import httpx
-        async with httpx.AsyncClient(timeout=30.0) as cx:
+        async with httpx.AsyncClient(timeout=30.0, verify=ssl_context()) as cx:
             r = await cx.request("DELETE", f"{OLLAMA_URL}/api/delete",
                                  json={"name": model})
             if r.status_code == 200:
@@ -293,7 +294,7 @@ async def _run_image_update():
         return
     update_active = True
     try:
-        transport = httpx.AsyncHTTPTransport(uds=sock)
+        transport = uds_transport(sock)
         async with httpx.AsyncClient(transport=transport, base_url="http://d",
                                      timeout=None) as cx:
             _job_log(f"Pulling image {IMAGE}…")

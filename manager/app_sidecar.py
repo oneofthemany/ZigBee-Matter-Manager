@@ -12,6 +12,7 @@ import time
 from typing import Any, Callable, Dict, Optional
 
 from manager import containers
+from manager.uds import uds_transport
 
 logger = logging.getLogger("manager.app_sidecar")
 
@@ -78,7 +79,7 @@ class AppSidecar:
     @staticmethod
     def _client(sock: str):
         import httpx
-        return httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=sock),
+        return httpx.AsyncClient(transport=uds_transport(sock),
                                  base_url="http://d", timeout=60.0)
 
     @staticmethod

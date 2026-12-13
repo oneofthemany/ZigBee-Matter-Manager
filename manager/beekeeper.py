@@ -12,6 +12,7 @@ import os
 from typing import Any, Dict, List, Optional
 
 from manager import containers
+from manager.uds import uds_transport
 
 logger = logging.getLogger("manager.beekeeper")
 
@@ -89,7 +90,7 @@ _SHARE_DESTS = ("/app/config", "/app/data", "/app/logs")
 
 def _client(sock: str):
     import httpx
-    transport = httpx.AsyncHTTPTransport(uds=sock)
+    transport = uds_transport(sock)
     return httpx.AsyncClient(transport=transport, base_url="http://d", timeout=30.0)
 
 

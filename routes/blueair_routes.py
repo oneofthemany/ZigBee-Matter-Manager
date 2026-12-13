@@ -25,11 +25,9 @@ CONFIG_PATH = "./config/config.yaml"
 
 
 def _load_config() -> Dict[str, Any]:
-    try:
-        with open(CONFIG_PATH, "r") as f:
-            return yaml.safe_load(f) or {}
-    except FileNotFoundError:
-        return {}
+    # Read on every device list: parse only on change.
+    from modules import config_yaml
+    return config_yaml.read(CONFIG_PATH)
 
 
 def register_blueair_routes(app: FastAPI):

@@ -9,6 +9,8 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
+from manager.uds import uds_transport
+
 logger = logging.getLogger("manager.containers")
 
 # Where the host's container socket may be mounted (root podman first).
@@ -67,7 +69,7 @@ async def list_containers() -> Dict[str, Any]:
 
     out: List[Dict[str, Any]] = []
     try:
-        transport = httpx.AsyncHTTPTransport(uds=sock)
+        transport = uds_transport(sock)
         async with httpx.AsyncClient(transport=transport, base_url="http://d",
                                      timeout=10.0) as cx:
             r = await cx.get("/containers/json", params={"all": "true"})
@@ -98,7 +100,7 @@ async def inspect_container(name: str) -> Optional[Dict[str, Any]]:
         return None
     try:
         import httpx
-        transport = httpx.AsyncHTTPTransport(uds=sock)
+        transport = uds_transport(sock)
         async with httpx.AsyncClient(transport=transport, base_url="http://d",
                                      timeout=10.0) as cx:
             r = await cx.get(f"/containers/{name}/json")
@@ -115,7 +117,7 @@ async def volume_exists(name: str) -> bool:
         return False
     try:
         import httpx
-        transport = httpx.AsyncHTTPTransport(uds=sock)
+        transport = uds_transport(sock)
         async with httpx.AsyncClient(transport=transport, base_url="http://d",
                                      timeout=10.0) as cx:
             r = await cx.get(f"/volumes/{name}")
@@ -132,7 +134,7 @@ async def restart_container(name: str, timeout: int = 10) -> bool:
         return False
     try:
         import httpx
-        transport = httpx.AsyncHTTPTransport(uds=sock)
+        transport = uds_transport(sock)
         async with httpx.AsyncClient(transport=transport, base_url="http://d",
                                      timeout=float(timeout) + 30.0) as cx:
             r = await cx.post(f"/containers/{name}/restart", params={"t": str(timeout)})

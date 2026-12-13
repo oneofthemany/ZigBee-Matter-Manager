@@ -1437,3 +1437,19 @@ Actions require a bearer token (`data/state/manager_token`, generated on first
 start, mode 0600). The app's Upgrade tab shows the token to authenticated users,
 and it is also readable on the host. Reads stay unauthenticated, like the rest of
 the manager.
+
+## Manager load
+
+The manager runs on the same small CPU as everything else, so two things keep
+its idle cost low:
+
+- **One TLS context.** httpx builds a new `SSLContext`, loading the whole CA
+  bundle, for every client it is not handed one, and `GET /status` alone opens
+  about ten runtime and sidecar clients. Every manager client takes its context
+  from `manager/uds.py` (`uds_transport()` for the runtime socket,
+  `ssl_context()` otherwise), so it is built once per process. A profile showed
+  that per-client build as 81% of the manager's CPU.
+- **One poll loop, paused when hidden.** The dashboard refreshes `/status` on a
+  single timer (2 s, backing off to 30 s while the manager is unreachable).
+  Action buttons reschedule that timer instead of starting another loop, and a
+  hidden tab stops polling until it is shown again, when it refreshes at once.

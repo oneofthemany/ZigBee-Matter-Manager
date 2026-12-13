@@ -29,10 +29,9 @@ TIMER_MAX_MINUTES = 24 * 60
 
 
 def _load_config() -> Dict[str, Any]:
-    if not os.path.exists(CONFIG_PATH):
-        return {}
-    with open(CONFIG_PATH, "r") as f:
-        return yaml.safe_load(f) or {}
+    # Read on every device list: parse only on change.
+    from modules import config_yaml
+    return config_yaml.read(CONFIG_PATH)
 
 
 def _save_config(cfg: Dict[str, Any]) -> None:

@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from manager.containers import APP_CONTAINER, detect_socket
+from manager.uds import uds_transport
 
 logger = logging.getLogger("manager.upgrade")
 
@@ -98,7 +99,7 @@ async def list_images() -> List[Dict[str, Any]]:
     current = state.get("current_version")
     out: List[Dict[str, Any]] = []
     try:
-        transport = httpx.AsyncHTTPTransport(uds=sock)
+        transport = uds_transport(sock)
         async with httpx.AsyncClient(transport=transport, base_url="http://d",
                                      timeout=10.0) as cx:
             r = await cx.get("/images/json")
@@ -198,7 +199,7 @@ async def delete_image(tag: str) -> Tuple[bool, str]:
     if not sock:
         return False, "no container socket mounted"
     try:
-        transport = httpx.AsyncHTTPTransport(uds=sock)
+        transport = uds_transport(sock)
         async with httpx.AsyncClient(transport=transport, base_url="http://d",
                                      timeout=60.0) as cx:
             r = await cx.delete(f"/images/{tag}")

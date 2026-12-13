@@ -931,7 +931,12 @@ async function refresh(){
  }catch(e){
   refIdx=Math.min(refIdx+1,BACKOFF.length-1);
   $('conn').className='pill bad';$('conn').innerHTML='<span class="dot"></span>offline';
- }finally{setTimeout(refresh,BACKOFF[refIdx]);}}
+ }finally{schedule(BACKOFF[refIdx]);}}
+// One timer only: an action's refresh reschedules it rather than starting a
+// second loop, and a hidden tab stops polling /status until it is shown again.
+let refTimer=null;
+function schedule(ms){clearTimeout(refTimer);refTimer=document.hidden?null:setTimeout(refresh,ms);}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule(0);});
 refresh();
 
 /* Beekeeper (DNS ad/tracker blocker) enablement */
@@ -1064,7 +1069,7 @@ async function disableVision(btn){
  const d=await act('/vision/disable',null,false,btn);if(d&&d.success)refresh();}
 async function installVisionService(btn){
  const d=await act('/vision/service',{action:'install'},false,btn);
- if(d&&d.success)setTimeout(refresh,3000);}
+ if(d&&d.success)schedule(3000);}
 /* Recorder sidecar: the same card shape as object detection, minus the hardware. */
 function updateRecorder(v){
  const info=$('recInfo'),en=$('recEnableBtn'),dis=$('recDisableBtn'),re=$('recRestartBtn');
@@ -1085,7 +1090,7 @@ function updateRecorder(v){
  updateBeekeeperService(v.service||{},v.installed&&v.enabled,['recSvcInfo','recSvcBtn']);}
 async function sidecarAct(name,action,btn,body){
  const d=await act('/'+name+'/'+action,body||null,false,btn);
- if(d&&d.success)setTimeout(refresh,action==='service'?3000:0);}
+ if(d&&d.success)schedule(action==='service'?3000:0);}
 async function disableRecorder(btn){
  if(!await confirmM('Stop recording?\nNo footage or clips are kept while it is off. What is already recorded stays.',
    {title:'Disable recording',confirmText:'Disable',danger:true}))return;
@@ -1110,10 +1115,10 @@ function updateBeekeeperService(s,installed,ids){
  btn.hidden=false;}
 async function installGo2rtcService(btn){
  const d=await act('/go2rtc/service',{action:'install'},false,btn);
- if(d&&d.success)setTimeout(refresh,3000);}
+ if(d&&d.success)schedule(3000);}
 async function installBeekeeperService(btn){
  const d=await act('/beekeeper/service',{action:'install'},false,btn);
- if(d&&d.success)setTimeout(refresh,3000);}
+ if(d&&d.success)schedule(3000);}
 function updateBeekeeperFirewall(fw,installed){
  const info=$('bkFwInfo'),btn=$('bkFwOpenBtn');
  if(!info)return;
@@ -1130,7 +1135,7 @@ function updateBeekeeperFirewall(fw,installed){
   btn.hidden=false;btn.textContent='Open :53';}}
 async function openBeekeeperFirewall(btn){
  const d=await act('/beekeeper/firewall/open',null,false,btn);
- if(d&&d.success){setTimeout(refresh,2500);}}
+ if(d&&d.success){schedule(2500);}}
 async function enableBeekeeper(btn){
  const d=await act('/beekeeper/enable',null,false,btn);if(d&&d.success)refresh();}
 async function restartBeekeeper(btn){

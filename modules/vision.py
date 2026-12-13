@@ -58,7 +58,8 @@ def load_token(path: Path = TOKEN_FILE) -> str:
 async def _httpx(method: str, url: str, token: str, params=None, body=None, content: Optional[bytes] = None,
                  raw: bool = False, timeout: float = 10) -> Tuple[int, Any]:
     import httpx
-    async with httpx.AsyncClient(timeout=timeout) as cx:
+    from modules.http_tls import ssl_context
+    async with httpx.AsyncClient(timeout=timeout, verify=ssl_context()) as cx:
         r = await cx.request(method, url, params=params, json=body, content=content,
                              headers={"Authorization": f"Bearer {token}"})
     if raw:

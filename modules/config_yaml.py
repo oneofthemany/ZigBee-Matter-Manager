@@ -1,5 +1,5 @@
 """
-Comment-preserving writes into config.yaml.
+Comment-preserving writes into config.yaml, and a read that parses it only on change.
 
 safe_load/dump silently deletes every comment, and config.yaml is roughly a
 third comments. So this edits the file as text: it rewrites the values it was
@@ -10,12 +10,39 @@ maps, lists and anchors are out of scope. See docs/structure.md.
 
 from __future__ import annotations
 
+import copy
 import logging
+import os
 import re
+import threading
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 logger = logging.getLogger("modules.config_yaml")
+
+# path -> ((mtime_ns, size, inode), parsed). The inode catches rename-based writes.
+_read_cache: Dict[str, Tuple[Tuple[int, int, int], Dict[str, Any]]] = {}
+_read_lock = threading.Lock()
+
+
+def read(path) -> Dict[str, Any]:
+    """safe_load of a YAML file, re-parsed only when the file changes; {} if it
+    is missing. Returns a deep copy, so callers may edit it and save it back."""
+    import yaml
+    p = os.fspath(path)
+    try:
+        st = os.stat(p)
+    except FileNotFoundError:
+        return {}
+    key = (st.st_mtime_ns, st.st_size, st.st_ino)
+    with _read_lock:
+        hit = _read_cache.get(p)
+        if hit is None or hit[0] != key:
+            with open(p, "r") as f:
+                hit = (key, yaml.safe_load(f) or {})
+            _read_cache[p] = hit
+        return copy.deepcopy(hit[1])
+
 
 DEFAULT_INDENT = "  "
 

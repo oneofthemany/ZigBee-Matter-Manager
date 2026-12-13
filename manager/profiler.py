@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from manager import upgrade
 from manager.containers import APP_CONTAINER, detect_socket, visible_container
+from manager.uds import uds_transport
 
 logger = logging.getLogger("manager.profiler")
 
@@ -74,7 +75,7 @@ def _client(timeout: float):
     sock = detect_socket()
     if not sock:
         raise RuntimeError("no container socket mounted")
-    return httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=sock),
+    return httpx.AsyncClient(transport=uds_transport(sock),
                              base_url="http://d", timeout=timeout)
 
 

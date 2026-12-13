@@ -16,6 +16,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from manager import containers, upgrade
+from manager.uds import uds_transport
 
 logger = logging.getLogger("manager.images")
 
@@ -26,7 +27,7 @@ SECRET_ENV = re.compile(r"TOKEN|SECRET|PASS|KEY|AUTH|CREDENTIAL|PRIVATE|COOKIE|S
 
 def _client(sock: str):
     import httpx
-    return httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=sock),
+    return httpx.AsyncClient(transport=uds_transport(sock),
                              base_url="http://d", timeout=30.0)
 
 

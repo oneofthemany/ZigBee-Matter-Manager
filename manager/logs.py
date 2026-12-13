@@ -17,6 +17,7 @@ from typing import AsyncIterator, Dict, List
 import httpx
 
 from manager.containers import detect_socket, visible_container
+from manager.uds import uds_transport
 
 logger = logging.getLogger("manager.logs")
 
@@ -128,7 +129,7 @@ async def stream_container(name: str, tail: int = 200) -> AsyncIterator[str]:
         return
     yield _sse(f"── streaming container {name} (last {tail} lines) ──")
     try:
-        transport = httpx.AsyncHTTPTransport(uds=sock)
+        transport = uds_transport(sock)
         timeout = httpx.Timeout(10.0, read=None)  # follow=true never ends
         async with httpx.AsyncClient(transport=transport, base_url="http://d",
                                      timeout=timeout) as cx:

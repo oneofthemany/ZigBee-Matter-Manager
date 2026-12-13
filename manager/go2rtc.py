@@ -15,6 +15,7 @@ import time
 from typing import Any, Dict, Optional, Tuple
 
 from manager import containers
+from manager.uds import uds_transport
 
 logger = logging.getLogger("manager.go2rtc")
 
@@ -84,7 +85,7 @@ def _log(line: str) -> None:
 
 def _client(sock: str):
     import httpx
-    return httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=sock),
+    return httpx.AsyncClient(transport=uds_transport(sock),
                              base_url="http://d", timeout=None)
 
 

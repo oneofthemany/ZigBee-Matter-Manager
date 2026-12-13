@@ -417,6 +417,13 @@ appended as a new block rather than guessed at.
 A write goes through a temporary file in the same directory and is renamed into
 place, so an interrupted save cannot leave the hub with half a config.
 
+Reading has the opposite problem: some loaders run on every Nuki poll and every
+device list, and parsing the whole file each time was about 6% of the app's
+CPU. `config_yaml.read(path)` parses it only when its modification time, size
+or inode changes (the inode catches the rename above), and returns a deep copy,
+so a caller that edits the result and saves it back cannot corrupt the cache.
+The security, AC, HomeKit and Blueair route loaders use it.
+
 Strings matching `_PLAIN_SAFE_RE` are emitted bare, as a hand-written file would
 have them; everything else is quoted. That is conservative on purpose — a
 needlessly quoted string is ugly, but an unquoted one that reparses as something

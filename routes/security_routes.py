@@ -16,7 +16,6 @@ import os
 import time
 from typing import Any, Dict, List
 
-import yaml
 from fastapi import FastAPI
 
 from modules.nuki_controller import (
@@ -42,11 +41,9 @@ MATTER_MFR_FILTERS = {
 
 
 def _load_security_cfg() -> Dict[str, Any]:
-    if not os.path.exists(CONFIG_PATH):
-        return {}
-    with open(CONFIG_PATH, "r") as f:
-        cfg = yaml.safe_load(f) or {}
-    return cfg.get("security") or {}
+    # Polled by the Nuki loop and every device list: parse only on change.
+    from modules import config_yaml
+    return config_yaml.read(CONFIG_PATH).get("security") or {}
 
 
 def _load_nuki_cfg() -> Dict[str, Any]:
