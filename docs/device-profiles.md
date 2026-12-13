@@ -116,7 +116,7 @@ Additions to the schema:
   "settings":     [ { "id": "button_leds", "label": "Button LEDs", "type": "bool",
                       "ep": 1 /* or "each" */, "cluster": "0xFCC0", "attr": "0x0203",
                       "mfr": "0x115F", "values": {"0": "Off", "1": "On"} } ],
-  "struct_tags":  { "0x97": {"name": "voltage", "scale": 1},   // Aqara 0xF7/0xDF blob tags
+  "struct_tags":  { "0x97": {"name": "current", "scale": 0.001}, // Aqara 0xF7/0xDF blob tags (mA -> A)
                     "0x9A": null },                            // null: not what the map says
   "battery":      "voltage",       // the reported % is useless: derive it from volts
   "evidence":     { "probes": ["<probe file>"], "verified_fw": ["<sw_version>"] }
@@ -327,7 +327,9 @@ that device.
   is that tag in one blob only, and wins over the plain key there. One model
   can use a number for different things in each blob (the FP300's 0x05 is a
   power-outage count in `0x00F7` and another counter in `0x00DF`), so the
-  editor lists a tag two blobs carry once per blob. A standard cluster that measures the same thing (energy on
+  editor lists a tag two blobs carry once per blob. A float tag keeps two
+  places in its own unit through a fractional `scale`, so mA scaled to A
+  reads 0.01264, not 0.01. A standard cluster that measures the same thing (energy on
   0x0702; power, voltage, current on 0x0B04 where the EP has them) always
   outranks the blob, and on a battery device the map's mains and relay tags
   are never used.

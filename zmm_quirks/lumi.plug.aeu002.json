@@ -65,8 +65,8 @@
         "scale": 1
       },
       "0x97": {
-        "name": "voltage",
-        "scale": 1
+        "name": "current",
+        "scale": 0.001
       }
     }
   },

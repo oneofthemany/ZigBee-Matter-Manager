@@ -27,6 +27,10 @@ REPO = Path(__file__).resolve().parents[2]
 AEU002_F7 = bytes.fromhex(
     "032800052101000921000b0a2100000d23060000006410006510016610006820006920006a20006b20"
     "0095394c37093d9839000000009739f56a6a43")
+# The same outlet idle (socket 2 and USB on, 0.2 W), from debug/packets_2026-12-13_54ef4410015a14eb.json
+AEU002_F7_IDLE = bytes.fromhex(
+    "0328000521b500092106110a2100000d23060000006410006510016610016820006920006a20006b20"
+    "00953998d386419839000000009739e02e4a41")
 
 # The 0xF7 and 0xDF blobs lumi.sensor_occupy.agl8 (FP300) reported (zigpy's attribute cache)
 AGL8_F7 = bytes.fromhex("052101000a21529c0c200a0d232a4100001320001721960c1820641c1000642000652002672000")
@@ -179,12 +183,17 @@ def run() -> Checker:
         em = NS(_measured=lambda: [0x050B])             # power only, like its 0x0B04
         dev.handlers = {(1, 0x0B04): em, (1, 0x0702): object(), (1, 0xFCC0): h}
         h.attribute_updated(0x00F7, AEU002_F7)
-        c.check("tag 0x97 is the mains voltage: 234.4 at 0 W cannot be a current",
-                dev.state.get("voltage") == 234.42 and "current" not in dev.state, dev.state)
+        # The model reports no voltage (z2m WP-P09D); 0x97 is current in mA, as on other mains Lumi.
+        c.check("tag 0x97 is the current, mA scaled to A without losing the milliamps",
+                dev.state.get("current") == 0.23442 and "voltage" not in dev.state, dev.state)
         sensors = {x["object_id"]: x["config"] for x in h.get_discovery_configs()}
-        c.check("Home Assistant gets a voltage sensor in volts",
-                sensors.get("voltage", {}).get("unit_of_measurement") == "V"
-                and sensors["voltage"]["value_template"] == "{{ value_json.voltage }}", sensors)
+        c.check("Home Assistant gets a current sensor in amps, and no voltage sensor",
+                sensors.get("current", {}).get("unit_of_measurement") == "A"
+                and sensors["current"]["value_template"] == "{{ value_json.current }}"
+                and "voltage" not in sensors, sensors)
+        h.attribute_updated(0x00F7, AEU002_F7_IDLE)
+        c.check("idle, it reads 12.64 mA, not a 12.64 V voltage",
+                dev.state.get("current") == 0.01264 and "voltage" not in dev.state, dev.state)
         c.check("but none for energy, which the metering cluster already supplies",
                 "energy" not in sensors, sensors)
         h3 = _handler()[0]
@@ -205,7 +214,7 @@ def run() -> Checker:
         dev.state = dict(stale)
         dev.service = NS(state_cache={dev.ieee: dict(stale)}, _cache_dirty=False)
         h.attribute_updated(0x00F7, AEU002_F7)
-        gone = {"frequency", "current_97", "power_consumption", "device_temperature"}
+        gone = {"frequency", "voltage", "current_97", "power_consumption", "device_temperature"}
         c.check("values the old map filed under wrong names are cleared",
                 not gone & set(dev.state) and not gone & set(dev.service.state_cache[dev.ieee]),
                 dev.state)

@@ -659,10 +659,14 @@ class AqaraManufacturerCluster(ClusterHandler):
                 tags[tag] = (None, None)
             else:
                 scale = spec.get("scale", 1)
-                # Blob floats are float32: 234.4 arrives as 234.4178009033203.
-                # A fractional scale on an integer (mV -> V) is exact to 3 places.
-                tags[tag] = (spec["name"], lambda v, k=scale:
-                             round(v * k, 2) if isinstance(v, float)
+                # Blob floats are float32 (234.4 arrives as 234.4178009033203): two
+                # places in the tag's own unit, kept through the scale, so mA -> A
+                # stays 0.01264, not 0.01. A fractional scale on an integer
+                # (mV -> V) is exact to 3 places.
+                places = 2 + len(f"{scale:f}".rstrip("0").partition(".")[2]) \
+                    if isinstance(scale, float) else 2
+                tags[tag] = (spec["name"], lambda v, k=scale, p=places:
+                             round(round(v, 2) * k, p) if isinstance(v, float)
                              else round(v * k, 3) if isinstance(k, float) else v * k)
         return tags, own
 
