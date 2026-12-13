@@ -28,7 +28,8 @@ def run() -> Checker:
         ctxs = {id(t._pool._ssl_context) for t in ts}
         c.check("five transports build the CA context once", len(calls) == 1, len(calls))
         c.check("all five carry the same SSLContext", len(ctxs) == 1, ctxs)
-        c.check("it is ssl_context()", ts[0]._pool._ssl_context is uds.ssl_context())
+        c.check("a later ssl_context() call hands out that same context",
+                ts[0]._pool._ssl_context is uds.ssl_context())
 
         rt = FakeRuntime()
         os.environ["ZMM_CONTAINER_SOCK"] = rt.sock

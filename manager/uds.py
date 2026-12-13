@@ -1,8 +1,7 @@
 """Shared TLS context for the manager's httpx clients.
 
-httpx builds a new SSLContext (and loads the CA bundle) for every client that
-is not handed one; on the J3455 that cost most of the manager's CPU. Passing
-this one context makes client creation cheap. See docs/upgrades.md (Manager load).
+httpx loads the CA bundle into a new SSLContext for every client not handed
+one, and /status opens about ten clients. See docs/upgrades.md §Manager load.
 """
 from __future__ import annotations
 

@@ -1,8 +1,5 @@
-"""One shared TLS context for short-lived httpx clients on hot paths.
-
-httpx builds a new SSLContext and loads the CA bundle for every client that is
-not handed one, which costs tens of ms on the hub's CPU per call.
-"""
+"""One shared TLS context for short-lived httpx clients on hot paths: httpx
+otherwise loads the CA bundle into a new SSLContext for every client."""
 from __future__ import annotations
 
 import functools
