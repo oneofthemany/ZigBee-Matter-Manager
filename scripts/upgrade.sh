@@ -330,6 +330,21 @@ for af in (socket.AF_INET, socket.AF_INET6):
     return 1
 }
 
+# True when pid runs inside one of our own containers: that is the app (or the
+# restored app) still starting or stopping, not a squatter, and killing it skips
+# its database shutdown. podman's cgroup path carries the full container id.
+pid_in_our_container() {
+    local pid="$1" name id
+    [[ -r "/proc/$pid/cgroup" ]] || return 1
+    for name in "$CONTAINER_NAME" "${CONTAINER_NAME}-previous"; do
+        id=$("$RUNTIME" inspect -f '{{.Id}}' "$name" 2>/dev/null) || continue
+        [[ -n "$id" ]] && grep -q "$id" "/proc/$pid/cgroup" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+SQUATTER_GRACE=30   # seconds between SIGTERM and SIGKILL
+
 kill_port_squatters() {
     local ports=("$@")
     if [[ ${#ports[@]} -eq 0 ]]; then
@@ -350,10 +365,21 @@ kill_port_squatters() {
             if [[ "$pid" == "1" ]] || [[ "$pid" == "$$" ]]; then
                 continue
             fi
-            log "Killing port-squatter PID $pid on port $port"
+            if pid_in_our_container "$pid"; then
+                log "Port $port held by PID $pid in our own container — not a squatter, left alone"
+                continue
+            fi
+            log "Stopping port-squatter PID $pid on port $port (SIGTERM, ${SQUATTER_GRACE}s grace)"
             kill -TERM "$pid" 2>/dev/null || true
-            sleep 1
-            kill -KILL "$pid" 2>/dev/null || true
+            local waited=0
+            while kill -0 "$pid" 2>/dev/null && (( waited < SQUATTER_GRACE )); do
+                sleep 1
+                waited=$((waited + 1))
+            done
+            if kill -0 "$pid" 2>/dev/null; then
+                log "Port-squatter PID $pid still running after ${SQUATTER_GRACE}s — SIGKILL"
+                kill -KILL "$pid" 2>/dev/null || true
+            fi
         done
     done
 }
@@ -444,12 +470,13 @@ soak_until_stable() {
 }
 
 # ── HARDENED ROLLBACK ────────────────────────────────────────────────────────
+ROLLBACK_HEALTH_WAIT=180   # seconds; see the wait in rollback_to_previous
 rollback_to_previous() {
     local reason="${1:-unknown failure}"
     log "Rollback: $reason — restoring $previous_name"
     write_status "rolling_back" "$target_version" 85 "Rolling back: $reason"
 
-    "$RUNTIME" stop -t 10 "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    "$RUNTIME" stop -t 45 "$CONTAINER_NAME" >/dev/null 2>&1 || true
     "$RUNTIME" rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
 
     if ! wait_for_ports_free 60; then
@@ -474,7 +501,9 @@ rollback_to_previous() {
     local health_candidates=()
     while IFS= read -r url; do [[ -n "$url" ]] && health_candidates+=("$url"); done < <(detect_health_urls)
 
-    if wait_until_healthy 45 "" "${health_candidates[@]}"; then
+    # Bring-up takes a minute or more (zigpy, Matter, cast); a shorter wait reads
+    # a normal start as a failure and the restart below would interrupt it.
+    if wait_until_healthy "$ROLLBACK_HEALTH_WAIT" "" "${health_candidates[@]}"; then
         log "Rollback: previous container restored and verified healthy"
         write_status "failed" "$target_version" 100 "Rolled back" \
             "Upgrade failed ($reason); previous version restored and verified healthy. See build.log."
@@ -483,8 +512,8 @@ rollback_to_previous() {
 
     log "Rollback: restored container not healthy — last-resort restart"
     kill_port_squatters 8000 5580
-    "$RUNTIME" restart "$CONTAINER_NAME" >>"$WATCHER_LOG" 2>&1 || true
-    if wait_until_healthy 45 "" "${health_candidates[@]}"; then
+    "$RUNTIME" restart -t 45 "$CONTAINER_NAME" >>"$WATCHER_LOG" 2>&1 || true
+    if wait_until_healthy "$ROLLBACK_HEALTH_WAIT" "" "${health_candidates[@]}"; then
         log "Rollback: recovered on retry"
         write_status "failed" "$target_version" 100 "Rolled back (after retry)" \
             "Upgrade failed ($reason); previous version restored after a retry. See build.log."
@@ -1157,7 +1186,7 @@ do_rollback() {
             log "Rollback: using ${CONTAINER_NAME}-previous"
             write_status "rolling_back" "$previous_version" 20 "Stopping current container"
             container_unit_mask_and_stop
-            "$RUNTIME" stop -t 15 "$CONTAINER_NAME" >/dev/null 2>&1 || true
+            "$RUNTIME" stop -t 45 "$CONTAINER_NAME" >/dev/null 2>&1 || true
             "$RUNTIME" rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
             "$RUNTIME" rename "${CONTAINER_NAME}-previous" "$CONTAINER_NAME" >/dev/null 2>&1 || true
             write_status "rolling_back" "$previous_version" 60 "Starting previous container"
@@ -1181,7 +1210,7 @@ do_rollback() {
     container_unit_mask_and_stop
 
     local failed_name="${CONTAINER_NAME}-failed-$(date +%s)"
-    "$RUNTIME" stop -t 15 "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    "$RUNTIME" stop -t 45 "$CONTAINER_NAME" >/dev/null 2>&1 || true
     "$RUNTIME" rename "$CONTAINER_NAME" "$failed_name" >/dev/null 2>&1 || \
         "$RUNTIME" rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
 

@@ -10,6 +10,7 @@ attributes return NULL.
 import asyncio
 import logging
 import os
+import threading
 import time
 import traceback
 from collections import deque
@@ -28,11 +29,18 @@ except Exception:
 DB_PATH = "./data/zigbee_cache.duckdb"
 _db = None
 _INITIALISED = False
+# Set by close(); a closed cache drops reads and writes rather than reopening
+# the file, which would leave a WAL for the next start to replay.
+_closed = False
+_busy = 0                       # _on_own_cursor calls running on worker threads
+_busy_lock = threading.Lock()
 
 
 def _get_db():
     """Open the dedicated zigbee cache DB (lazy singleton)."""
     global _db
+    if _closed:
+        raise RuntimeError("zigbee_cache is closed")
     if _db is None:
         import duckdb
         from modules.duckdb_guard import connect
@@ -50,13 +58,22 @@ _cursor: ContextVar = ContextVar("zigbee_cache_cursor", default=None)
 def _on_own_cursor(fn):
     """Run fn's statements on a fresh cursor, closed when fn returns."""
     def wrapper(*args, **kwargs):
-        cur = _get_db().cursor()
-        token = _cursor.set(cur)
+        global _busy
+        with _busy_lock:
+            if _closed:
+                raise RuntimeError("zigbee_cache is closed")
+            _busy += 1
         try:
-            return fn(*args, **kwargs)
+            cur = _get_db().cursor()
+            token = _cursor.set(cur)
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                _cursor.reset(token)
+                cur.close()
         finally:
-            _cursor.reset(token)
-            cur.close()
+            with _busy_lock:
+                _busy -= 1
     wrapper.__name__, wrapper.__doc__ = fn.__name__, fn.__doc__
     return wrapper
 
@@ -86,6 +103,8 @@ def _safe_execute(sql: str, params=None, *, context: str = ""):
     Execute a SQL statement and log a full traceback on any failure.
     Returns the cursor on success, None on failure.
     """
+    if _closed:
+        return None
     db = _cursor.get()
     if db is None:
         db = _get_db()
@@ -611,6 +630,8 @@ WRITE_BATCH = 200
 def submit(fn, *args) -> None:
     """Run fn(cursor, *args) off the event loop, after earlier submissions."""
     global _writer, _writer_cursor, _writer_cursor_db
+    if _closed:
+        return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -647,6 +668,33 @@ async def drain() -> None:
     """Wait until every queued write has landed."""
     while _writer is not None and not _writer.done():
         await _writer
+
+
+async def close(timeout: float = 10.0) -> None:
+    """Land queued writes, wait out worker-thread calls, then close the file so
+    no WAL is left to replay (telemetry_database.md "Crash-safe indexes").
+
+    Call once the last writer has stopped. If a worker-thread call outlives
+    timeout the file is left open: closing under a running statement is worse
+    than a WAL the guard replays.
+    """
+    global _db, _closed, _writer_cursor, _writer_cursor_db
+    await drain()
+    with _busy_lock:
+        _closed = True
+    deadline = time.monotonic() + timeout
+    while _busy and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    if _busy:
+        logger.warning(f"Zigbee cache DB left open: a call still running after {timeout:.0f}s")
+        return
+    if _writer_cursor is not None:
+        _writer_cursor.close()
+        _writer_cursor = _writer_cursor_db = None
+    if _db is not None:
+        _db.close()
+        _db = None
+        logger.info("Zigbee cache DB closed")
 
 
 def record_facts(ieee, rows: List[tuple], seen_at) -> int:

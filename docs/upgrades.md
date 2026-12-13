@@ -532,13 +532,32 @@ Both paths use the same primitive: rename the failed/current container out of th
 
 ```bash
 # Manual rollback (do_rollback)
-podman stop -t 15 zigbee-matter-manager
+podman stop -t 45 zigbee-matter-manager
 podman rename zigbee-matter-manager zigbee-matter-manager-failed-${timestamp}
 podman start zigbee-matter-manager-previous   # OR re-run from previous_image_tag
 podman rename zigbee-matter-manager-previous zigbee-matter-manager
 ```
 
 The `-failed-${timestamp}` rename preserves the broken container for forensics — you can `podman logs` it to debug what went wrong, then `podman rm -f` it when done.
+
+### Automatic rollback never cuts a shutdown short
+
+A SIGKILL skips the app's shutdown, which is where the DuckDB files are closed;
+the next start replays their WAL, which DuckDB 1.4-1.5 can turn into lost
+index entries ([telemetry_database.md, Crash-safe indexes](telemetry_database.md)).
+So `rollback_to_previous` waits rather than kills:
+
+| Step | Wait |
+|---|---|
+| stop the failed container | `stop -t 45`, as the swap does |
+| restored container's health | up to 180 s (`ROLLBACK_HEALTH_WAIT`): bring-up takes a minute or more, and `bringup=starting` is not a failure |
+| last-resort restart | `restart -t 45` |
+| port squatters | SIGTERM, then up to 30 s (`SQUATTER_GRACE`) before SIGKILL |
+
+A process holding port 8000 or 5580 inside our own container (current or
+`-previous`, matched by container id in `/proc/<pid>/cgroup`) is never treated
+as a squatter: it is the app starting or stopping, and the container stop
+above handles it.
 
 ### What's retained for rollback
 
@@ -783,7 +802,7 @@ Error: rootlessport listen tcp 0.0.0.0:5580: bind: address already in use
 ```
 or, in the watcher log:
 ```
-Killing port-squatter PID NNNNN on port 8000
+Stopping port-squatter PID NNNNN on port 8000 (SIGTERM, 30s grace)
 ```
 
 **Cause:** the supervisor systemd unit (`zigbee-matter-manager.service`) has `Restart=always`. When `upgrade.sh` does `podman stop`, the supervisor's `ExecStart=podman start -a` exits, systemd treats it as a service failure, and `RestartSec=10` later it re-launches the old container — binding the ports the new container is about to need.

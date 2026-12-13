@@ -355,6 +355,17 @@ A `CHECKPOINT` straight after the replay keeps the indexes whole.
 when a non-empty WAL was waiting, from a worker thread. A failed checkpoint is
 logged and the connection is returned as it is.
 
+The guard repairs after the fact; a clean close avoids the replay altogether.
+On SIGTERM (`podman stop`, an upgrade swap or rollback, systemd) the app's
+shutdown closes every file before the slow stops (Matter server, cloudflared),
+so a stop that runs out its timeout and escalates to SIGKILL finds nothing
+open. Each store closes in its own `stop()` once its writers have stopped;
+`zigbee_cache.close()` runs straight after the Zigbee service stops. It lands
+the queued writes, waits up to 10 s for worker-thread calls (a history prune),
+then closes; later reads and writes are dropped instead of reopening the
+file. If a call is still running at the timeout the file is left open:
+closing under a running statement is worse than a WAL the guard replays.
+
 | File | Guarded | Why |
 |---|---|---|
 | `zigbee_cache`, `logbook`, `journeys`, `geocode`, `messages`, `fuel_prices` | yes | secondary indexes or keys |

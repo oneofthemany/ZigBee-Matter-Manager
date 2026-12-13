@@ -1265,6 +1265,13 @@ async def lifespan(app: FastAPI):
     if zigbee_service.multipan and zigbee_service.multipan.is_running:
         await zigbee_service.multipan.stop()
     await zigbee_service.stop()
+    # Its last writer is gone: close it before the slow stops below, so a stop
+    # that times out into SIGKILL leaves no WAL (telemetry_database.md "Crash-safe indexes").
+    try:
+        from modules import zigbee_cache
+        await zigbee_cache.close()
+    except Exception as e:
+        logger.error(f"Zigbee cache close failed: {e}")
     await mqtt_service.stop()
     if hasattr(zigbee_service, 'spectrum_monitor'):
         zigbee_service.spectrum_monitor.stop()

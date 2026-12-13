@@ -224,6 +224,70 @@ def _cache_checks(c: Checker, tmp: str) -> None:
             got["own"].get("insert attribute_history") is False, got["own"])
 
 
+# Writes through every path, closes mid worker-thread call, then dies by
+# SIGKILL: whatever close() left behind is what a forced stop would replay.
+_CLOSE_PROBE = """
+import asyncio, json, os, signal, sys, time
+import modules.zigbee_cache as zc
+zc.DB_PATH = sys.argv[1]
+
+@zc._on_own_cursor
+def slow():
+    time.sleep(0.3)
+    zc._cursor.get().execute('SELECT 1')
+    return 'done'
+
+def queued(cur):
+    cur.execute(\"INSERT INTO attribute_history (ieee, endpoint_id, cluster_id, attribute_id, value_text) \"
+                \"VALUES ('aa:bb', 1, 6, 0, 'queued')\")
+
+async def main():
+    zc.warm()
+    zc.record_value('aa:bb', 1, 6, 0, True)
+    zc.submit(queued)
+    worker = asyncio.create_task(asyncio.to_thread(slow))
+    await asyncio.sleep(0.05)
+    await zc.close()
+    out = {'worker': await worker, 'wal': os.path.exists(sys.argv[1] + '.wal')}
+    zc.record_value('aa:bb', 1, 6, 0, False)
+    zc.submit(queued)
+    try:
+        zc.warm()
+        out['reopened'] = True
+    except RuntimeError:
+        out['reopened'] = False
+    out['wal_after_late_writes'] = os.path.exists(sys.argv[1] + '.wal')
+    return out
+
+print(json.dumps(asyncio.run(main())), flush=True)
+os.kill(os.getpid(), signal.SIGKILL)
+"""
+
+
+def _close_checks(c: Checker, tmp: str) -> None:
+    c.section("zigbee_cache.close leaves nothing for a forced stop to replay")
+    path = os.path.join(tmp, "closed.duckdb")
+    out = _py(_CLOSE_PROBE, path)
+    try:
+        got = json.loads(out.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        c.check("the close probe ran", False, out.stderr[-600:])
+        return
+    c.check("close waits for a running worker-thread call", got["worker"] == "done", got)
+    c.check("no WAL is left after close", got["wal"] is False, got)
+    c.check("late writes are dropped, not reopening the file",
+            got["reopened"] is False and got["wal_after_late_writes"] is False, got)
+    c.check("no statement failed", "SQL failed" not in out.stderr and "failed:" not in out.stderr,
+            out.stderr[-400:])
+    import duckdb
+    con = duckdb.connect(path)
+    try:
+        rows = con.execute("SELECT value_text FROM attribute_history ORDER BY value_text").fetchall()
+    finally:
+        con.close()
+    c.check("after SIGKILL the file holds every write made before close", len(rows) == 2, rows)
+
+
 def run() -> Checker:
     c = Checker("duckdb_replay_guard")
     tmp = tempfile.mkdtemp(prefix="zmm_guard_")
@@ -231,6 +295,7 @@ def run() -> Checker:
         _guard_checks(c, tmp)
         _heal_checks(c, tmp)
         _cache_checks(c, tmp)
+        _close_checks(c, tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return c
