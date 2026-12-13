@@ -15,6 +15,7 @@ import * as local from './local-player.js';
 import { LOCAL_ID } from './local-player.js';
 import * as eq from './eq.js';
 import { mountScope, unmountScope } from './eq-scope.js';
+import { wsWatch } from './websocket.js';
 
 let _remote = [];           // players from /api/media/players (Cast / WiiM)
 let _players = [];          // _remote + the "This device" entry, as rendered
@@ -3086,14 +3087,51 @@ function _syncZoneScope(gid) {
 function _mountZoneScopes() {
     for (const g of (_syncGroups || [])) {
         const id = `zonespec-${g.id}`;
-        if (!g.active || !document.getElementById(id)) { unmountScope(id); continue; }
+        const cv = document.getElementById(id);
+        if (!g.active || !cv) { unmountScope(id); continue; }
         mountScope(id, {
             getFrame: () => _zoneFrame(g.id),
             getEq: () => _zoneEq[g.id] || null,
         });
+        _specObserve(cv);
         if (!(g.id in _zoneEq)) _zoneEqFetch(g.id);
     }
+    _specWatch();
 }
+
+// The server runs the spectrum FFT only while some page asks for it, so ask
+// only while a scope canvas is on screen: a hidden pane, a scrolled-away card
+// or a background tab withdraws (open-zone.md §A.1). Canvases are replaced on
+// every pane render, so the set holds elements and drops detached ones.
+const _specSeen = new Set();       // observed canvases now on screen
+const _specObserved = new Set();
+const _specIO = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => {
+        for (const e of entries) {
+            if (e.isIntersecting) _specSeen.add(e.target);
+            else _specSeen.delete(e.target);
+        }
+        _specWatch();
+    })
+    : null;
+
+function _specObserve(cv) {
+    _specObserved.add(cv);
+    if (_specIO) _specIO.observe(cv);
+    else _specSeen.add(cv);              // no observer: mounted counts as shown
+}
+
+function _specWatch() {
+    for (const cv of _specObserved) {
+        if (cv.isConnected) continue;
+        _specObserved.delete(cv);
+        _specSeen.delete(cv);
+        if (_specIO) _specIO.unobserve(cv);
+    }
+    wsWatch('zone_spectrum', _specSeen.size > 0 && !document.hidden);
+}
+
+document.addEventListener('visibilitychange', _specWatch);
 
 // The zone's EQ curve comes from the server chain (eq_stream keys it
 // "syncgroup:<id>"), not from this browser's local EQ — different filters,

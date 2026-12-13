@@ -367,36 +367,70 @@ fn interp_block<'py>(
             "source window needs at least {TAPS} frames, got {n}"
         )));
     }
-    let table = phase_table();
     let out = py.detach(move || {
-        let mut out = vec![0u8; frames * channels * 4];
-        let mut acc = vec![0f64; channels];
-        for f in 0..frames {
-            let p = pos + f as f64 * step;
-            let base = p.floor();
-            let ph = (((p - base) * NPHASE as f64) as usize).min(NPHASE - 1);
-            let w = &table[ph];
-            // Leftmost source frame this output sample reads. Clamped per tap
-            // to the window: with a correctly placed window it never bites,
-            // and if the caller ever gets the placement wrong the result is
-            // edge-padding rather than an out-of-bounds read.
-            let start = base as isize - (HALF as isize - 1);
-            acc.iter_mut().for_each(|a| *a = 0.0);
-            for (t, &wt) in w.iter().enumerate() {
-                let j = (start + t as isize).clamp(0, n as isize - 1) as usize;
-                let frame = &flat[j * channels..(j + 1) * channels];
-                for (c, a) in acc.iter_mut().enumerate() {
-                    *a += wt as f64 * frame[c] as f64;
-                }
-            }
-            let o = (f * channels) * 4;
-            for (c, a) in acc.iter().enumerate() {
-                out[o + c * 4..o + c * 4 + 4].copy_from_slice(&(*a as f32).to_le_bytes());
-            }
+        let pcm = interp(&flat, channels, pos, step, frames);
+        let mut out = Vec::with_capacity(pcm.len() * 4);
+        for v in &pcm {
+            out.extend_from_slice(&v.to_le_bytes());
         }
         out
     });
     Ok(PyBytes::new(py, &out))
+}
+
+/// The interpolation behind `interp_block`: `frames` output frames from the
+/// interleaved window `flat`, which holds at least `TAPS` frames.
+///
+/// It runs per speaker per block, so it is the hot path. A sample whose taps
+/// lie inside the window reads them straight off it; only one within `HALF` of
+/// an edge takes the clamped read, which turns a misplaced window into
+/// edge-padding rather than an out-of-bounds read. f32 accumulation over unit-
+/// sum weights stays within 1e-6 of f64, far below one s16 step (3e-5).
+fn interp(flat: &[f32], ch: usize, pos: f64, step: f64, frames: usize) -> Vec<f32> {
+    let n = flat.len() / ch;
+    let table = phase_table();
+    let mut out = vec![0f32; frames * ch];
+    let mut acc = vec![0f32; ch];
+    for (f, o) in out.chunks_exact_mut(ch).enumerate() {
+        let p = pos + f as f64 * step;
+        let base = p.floor();
+        let ph = (((p - base) * NPHASE as f64) as usize).min(NPHASE - 1);
+        let w = &table[ph];
+        let start = base as isize - (HALF as isize - 1);
+        if start >= 0 && start as usize + TAPS <= n {
+            let win = &flat[start as usize * ch..(start as usize + TAPS) * ch];
+            if ch == 2 {
+                // Four partial sums per channel: one chain of dependent adds
+                // would leave the FPU waiting on each.
+                let (mut l, mut r) = ([0f32; 4], [0f32; 4]);
+                for (x, wt) in win.chunks_exact(8).zip(w.chunks_exact(4)) {
+                    for k in 0..4 {
+                        l[k] += wt[k] * x[2 * k];
+                        r[k] += wt[k] * x[2 * k + 1];
+                    }
+                }
+                o[0] = (l[0] + l[1]) + (l[2] + l[3]);
+                o[1] = (r[0] + r[1]) + (r[2] + r[3]);
+                continue;
+            }
+            acc.fill(0.0);
+            for (x, &wt) in win.chunks_exact(ch).zip(w.iter()) {
+                for (a, &v) in acc.iter_mut().zip(x) {
+                    *a += wt * v;
+                }
+            }
+        } else {
+            acc.fill(0.0);
+            for (t, &wt) in w.iter().enumerate() {
+                let j = (start + t as isize).clamp(0, n as isize - 1) as usize;
+                for (a, &v) in acc.iter_mut().zip(&flat[j * ch..(j + 1) * ch]) {
+                    *a += wt * v;
+                }
+            }
+        }
+        o.copy_from_slice(&acc);
+    }
+    out
 }
 
 // ----------------------------------------------------------------------
@@ -657,5 +691,73 @@ mod tests {
         let out = mix_guarded(&a, &b, ch, n, 1.0, 0.97, 21);
         assert!((out[0] - 0.5).abs() < 1e-6, "start = {}", out[0]);
         assert!((out[out.len() - 1] + 0.25).abs() < 1e-6, "end = {}", out[out.len() - 1]);
+    }
+
+    /// The f64, clamp-every-tap form `interp` replaces.
+    fn interp_reference(flat: &[f32], ch: usize, pos: f64, step: f64, frames: usize) -> Vec<f32> {
+        let n = flat.len() / ch;
+        let table = phase_table();
+        let mut out = vec![0f32; frames * ch];
+        for f in 0..frames {
+            let p = pos + f as f64 * step;
+            let base = p.floor();
+            let ph = (((p - base) * NPHASE as f64) as usize).min(NPHASE - 1);
+            let start = base as isize - (HALF as isize - 1);
+            for c in 0..ch {
+                let mut a = 0f64;
+                for (t, &wt) in table[ph].iter().enumerate() {
+                    let j = (start + t as isize).clamp(0, n as isize - 1) as usize;
+                    a += wt as f64 * flat[j * ch + c] as f64;
+                }
+                out[f * ch + c] = a as f32;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn interp_matches_reference() {
+        let mut seed = 5u64;
+        for &ch in &[1usize, 2, 3] {
+            for &(step, pos) in &[(1.0, 15.0), (1.0003, 15.25), (0.9991, 40.7), (1.02, 0.3), (1.0, 2.0)] {
+                let frames = 2000;
+                let n = (frames as f64 * step) as usize + TAPS + 64;
+                let flat: Vec<f32> = (0..n * ch).map(|_| 0.9 * lcg(&mut seed)).collect();
+                let fast = interp(&flat, ch, pos, step, frames);
+                let slow = interp_reference(&flat, ch, pos, step, frames);
+                let d = fast.iter().zip(&slow).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+                assert!(d < 2e-6, "ch={ch} step={step} pos={pos}: max diff {d:e}");
+            }
+        }
+        // A window too short for the requested span: both pad from the edge.
+        let flat: Vec<f32> = (0..(TAPS + 4) * 2).map(|_| 0.5 * lcg(&mut seed)).collect();
+        let fast = interp(&flat, 2, 10.0, 1.0, 40);
+        let slow = interp_reference(&flat, 2, 10.0, 1.0, 40);
+        let d = fast.iter().zip(&slow).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(d < 2e-6, "edge padding: max diff {d:e}");
+    }
+
+    /// `cargo test --release -- --ignored --nocapture interp_speed`
+    #[test]
+    #[ignore]
+    fn interp_speed() {
+        let (frames, ch, step) = (8820usize, 2usize, 1.00002);
+        let n = (frames as f64 * step) as usize + TAPS + 64;
+        let mut seed = 9u64;
+        let flat: Vec<f32> = (0..n * ch).map(|_| 0.9 * lcg(&mut seed)).collect();
+        let reps = 300;
+        let time = |f: &dyn Fn() -> Vec<f32>| {
+            let t = std::time::Instant::now();
+            let mut sink = 0f32;
+            for _ in 0..reps {
+                sink += f()[7];
+            }
+            (t.elapsed().as_secs_f64() / reps as f64, sink)
+        };
+        let (slow, _) = time(&|| interp_reference(&flat, ch, 15.5, step, frames));
+        let (fast, _) = time(&|| interp(&flat, ch, 15.5, step, frames));
+        println!("0.2 s stereo block: reference {:.3} ms, interp {:.3} ms, {:.1}x",
+                 slow * 1e3, fast * 1e3, slow / fast);
+        assert!(fast * 2.0 <= slow, "less than 2x: {slow} vs {fast}");
     }
 }

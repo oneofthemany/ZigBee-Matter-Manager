@@ -95,6 +95,10 @@ STREAM_RELOAD_MIN_INTERVAL_S = 30.0
 STREAM_RELOADS_BEFORE_REALIGN = 2
 # A re-align re-LOADs every receiver, costing the whole zone several seconds.
 STREAM_REALIGN_MIN_INTERVAL_S = 180.0
+# Re-aligns that do not bring the zone to lock cannot be the cure: past this
+# many in the window the device triggering them is parked instead (§7.1).
+STREAM_REALIGN_CAP_N = 3
+STREAM_REALIGN_CAP_WINDOW_S = 900.0
 # A step corrects by the error it measured, so the next error should be a
 # fraction of it. Still this large a cooldown later means the reader moved and
 # the device did not follow (§7.1).
@@ -106,6 +110,9 @@ STREAM_FUTILE_STEPS = 2
 # (§7.1). Must exceed a re-LOAD's re-acquisition, stamped as a fresh reading.
 STREAM_SILENT_MAX_S = 30.0
 STREAM_CLAMP_LOG_EVERY_S = 10.0  # a clamped step now re-decides every poll
+# Lag rows are buffered and written this often, not per monitor tick: one
+# executemany per second was a DuckDB transaction per second (§A.1).
+SAMPLE_FLUSH_S = 10.0
 STREAM_JUMP_MIN_S = 0.10         # hard resync only beyond this
 # Kept clear of the write head when seating or stepping: the slack
 # sync_source._gap_close leaves above the furthest reader, plus the block it is
@@ -172,6 +179,9 @@ STREAM_RELOAD_BUFFER_GRACE_S = STREAM_ACQUIRE_MAX_S
 # How often a parked device is probed for its return. Frequent enough to catch
 # a multi-minute outage ending, and cheap: resolution is one mDNS lookup (§7.1).
 STREAM_PARK_RETRY_S = 30.0
+# A device parked for never playing doubles its retry up to this: each retry
+# is a LOAD, which takes a LinkPlay box off whatever input it is on.
+STREAM_NOPLAY_RETRY_MAX_S = 600.0
 # Yielded: present, but something else owns the speaker — another Cast app,
 # or a physical input on a LinkPlay box (open-zone.md §7.1). Re-checked this
 # often, and let back in only once free for the whole settle window: an input
@@ -294,22 +304,23 @@ def _lan_ip() -> str:
         return "127.0.0.1"
 
 
-def _ws_clients() -> bool:
-    """Whether any browser is connected. Imported lazily and defensively: the
-    spectrum feed is decoration, and a websocket layer that is absent or
-    mid-reload must degrade to "no display" rather than raise into the
-    session."""
+def _spectrum_watched() -> bool:
+    """Whether a browser has the zone spectrum on screen (open-zone.md §A.1).
+    Imported lazily and defensively: the feed is decoration, and a websocket
+    layer that is absent or mid-reload must degrade to "no display" rather
+    than raise into the session."""
     try:
         from routes.websocket_routes import manager
-        return bool(manager.active_connections)
+        return manager.watching("zone_spectrum")
     except Exception:
         return False
 
 
 async def _broadcast_spectrum(payload: dict) -> None:
     try:
-        from routes.websocket_routes import broadcast_event
-        await broadcast_event("zone_spectrum", payload)
+        from routes.websocket_routes import manager
+        await manager.send_topic("zone_spectrum",
+                                 {"type": "zone_spectrum", "payload": payload})
     except Exception:
         pass
 
@@ -486,6 +497,13 @@ class _Stream:
         # when its fade-in did.
         self.join_hold: Optional[float] = None
         self.join_fade: Optional[float] = None
+        # Any media-time reading since the last LOAD. A device that never gave
+        # one is not playing, and no re-align of the others can change that.
+        self.heard_since_load: bool = False
+        self.noplay_parks = 0
+        # The one zone re-align a device that cannot be seated is allowed
+        # before it is parked; cleared once it acquires or returns.
+        self.join_realigned: bool = False
         self.inject: Optional[tuple] = None   # (timeline sample, wave)
         self.lag_hist: List[tuple] = []   # (t, lag+moved_s) for drift fitting
         self.fit_lost_at: float = 0.0
@@ -579,6 +597,8 @@ class OpenZone:
         # None means one shared loop, which is what the tests run on.
         self._main_loop: Optional[asyncio.AbstractEventLoop] = None
         self._spectrum_post = None      # last frame still in flight to the UI
+        self._sample_buf: Dict[str, List[dict]] = {}   # group -> unwritten rows
+        self._sample_flushed = time.monotonic()
         self.http_port = int(cfg.get("http_port", 8010))
         self.app_id = (cfg.get("app_id") or "").strip()
         self._trims_file = cfg.get("trims_file", "./data/cast_sync_trims.json")
@@ -675,6 +695,9 @@ class OpenZone:
         self._target_lag: Optional[float] = None       # common lag target (s)
         self._realigning: bool = False                 # _realign_group in flight
         self._last_realign: Optional[float] = None   # see _Stream.last_reload
+        self._realign_log: List[float] = []   # since the zone last locked
+        self._starve_logged = 0.0
+        self._target_warned = 0.0
         # Bounds on deriving _target_lag: nothing before _target_wait_until,
         # and after _acquire_deadline take whatever has reported. Both are set
         # at session start and again by _realign_group.
@@ -1245,42 +1268,58 @@ class OpenZone:
         return min(play_now,
                    _latest() - _rs.READ_MARGIN - RATE * STREAM_HEAD_GUARD_S)
 
+    def _source_starving(self) -> bool:
+        """The write head is behind the play point: the source, not any device,
+        is short of audio (open-zone.md §7.1)."""
+        src = self._source
+        if src is None or getattr(src, "closed_form", False):
+            return False
+        latest = getattr(src, "latest_sample", None)
+        if not callable(latest):
+            return False
+        return latest() < (time.monotonic() - self._epoch) * RATE
+
     def _target_lag_cap(self) -> float:
-        """Deepest target the delay line can actually seat a reader against.
+        """Deepest target the delay line can seat every present device against.
 
-        A device is seated ``target - latency`` behind the write head, so the
-        fastest one in the zone binds; bounding on the ring's own span without
-        crediting any latency is the conservative form of that.
+        A device is seated ``target - latency`` behind the play point, and the
+        oldest resident sample is ``capacity - delay_s`` behind it, so the
+        fastest device binds (open-zone.md §A.2).
         """
+        lats = [st.latency_s for st in self._streams.values()
+                if st.parked_since is None and st.latency_s > 0.0]
+        fastest = min(lats) if lats else 0.0
         return max(self._source.delay_s,
-                   self._ring_capacity_s - STREAM_AHEAD_S
-                   - _src.XFADE_READER_MARGIN_S)
+                   self._ring_capacity_s - self._source.delay_s
+                   - STREAM_AHEAD_S - _src.XFADE_READER_MARGIN_S + fastest)
 
-    def _bounded_target(self, lags: Dict[str, float]) -> float:
-        """The group's target lag, refusing one unserveable reading the power
-        to set it (open-zone.md §7.3).
+    def _bounded_target(self, lags: Dict[str, float]) -> Optional[float]:
+        """The group's target lag from the readings the delay line can serve,
+        or None if there are none (open-zone.md §7.3, §A.2).
 
         ``max(lag) + margin`` is the target every other device is then
-        pre-compensated onto, and nothing in the loop questions it: a single
-        device reporting a lag the ring could never hold takes the whole zone
-        with it, for the life of the session. Past the cap the reading is not
-        describing a device this zone can serve, so the target is held at what
-        the delay line can do and the outliers are left to the ladder, which
-        already knows how to reload and finally park what it cannot reach.
+        pre-compensated onto. A reading past the cap is not a device this zone
+        can serve, so it is left out and left to the ladder: clamping the
+        target onto the cap instead seats no fast speaker at all.
         """
-        target = max(lags.values()) + STREAM_LAG_MARGIN_S
         cap = self._target_lag_cap()
-        if target <= cap:
-            return target
-        over = ", ".join(
-            f"{self._stream_name(sid)} {lag:.1f}s"
-            for sid, lag in sorted(lags.items(), key=lambda kv: -kv[1])
-            if lag + STREAM_LAG_MARGIN_S > cap)
-        logger.warning(
-            f"Sync stream target lag held at {cap:.2f}s — {over} asked for "
-            f"{target:.2f}s, which a {self._ring_capacity_s:.0f}s delay line "
-            f"cannot seat against; leaving those to the correction ladder")
-        return cap
+        fit = {sid: lag for sid, lag in lags.items()
+               if lag + STREAM_LAG_MARGIN_S <= cap}
+        if len(fit) < len(lags):
+            now = time.monotonic()
+            if now - self._target_warned > STREAM_CLAMP_LOG_EVERY_S:
+                self._target_warned = now
+                over = ", ".join(
+                    f"{self._stream_name(sid)} {lag:.1f}s"
+                    for sid, lag in sorted(lags.items(), key=lambda kv: -kv[1])
+                    if sid not in fit)
+                logger.warning(
+                    f"Sync stream target ignores {over}: past the {cap:.2f}s "
+                    f"this {self._ring_capacity_s:.0f}s delay line can seat "
+                    f"against; leaving those to the correction ladder")
+        if not fit:
+            return None
+        return max(fit.values()) + STREAM_LAG_MARGIN_S
 
     def _stream_name(self, sid: str) -> str:
         st = self._streams.get(sid)
@@ -1448,6 +1487,7 @@ class OpenZone:
         self._target_lag = None
         self._realigning = False
         self._last_realign = None
+        self._realign_log = []
         self._target_wait_until = 0.0
         self._acquire_deadline = self._epoch + 25
         self._acquire_from = self._epoch
@@ -1573,6 +1613,8 @@ class OpenZone:
         if self._monitor:
             self._monitor.cancel()
             self._monitor = None
+        if self._sample_buf:
+            await self._flush_samples()
         if self._art_task:
             self._art_task.cancel()
             self._art_task = None
@@ -2402,6 +2444,22 @@ class OpenZone:
                                 "stopping the session")
                     asyncio.create_task(self.stop_session())
                     return
+                if self._source_starving():
+                    # Every device drifts away together while the head is
+                    # behind the play point; none of them is the fault, and the
+                    # silence must not count against any (open-zone.md §7.1).
+                    now = time.monotonic()
+                    for st in self._streams.values():
+                        if st.pos is not None:
+                            st.last_lag_at = now
+                            st.interrupted_since = None
+                            st.interrupt_held = 0.0
+                    if now - self._starve_logged > STREAM_CLAMP_LOG_EVERY_S:
+                        self._starve_logged = now
+                        logger.warning("Sync source is behind the play point — "
+                                       "holding every correction until it "
+                                       "catches up")
+                    continue
                 items = [(sid, st) for sid, st in list(self._streams.items())
                          if st.connected and st.pos is not None
                          and st.parked_since is None
@@ -2424,6 +2482,8 @@ class OpenZone:
                     st = self._streams.get(sid)
                     if st is not None:
                         st.last_lag_at = time.monotonic()
+                        st.heard_since_load = True
+                        st.noplay_parks = 0
                 self._sweep_parked()
                 self._sweep_inputs()
                 self._sweep_interrupted()
@@ -2446,7 +2506,10 @@ class OpenZone:
                     if (len(lags) < n_connected
                             and time.monotonic() < self._acquire_deadline):
                         continue     # wait until every connected device reports
-                    self._target_lag = self._bounded_target(lags)
+                    target = self._bounded_target(lags)
+                    if target is None:
+                        continue
+                    self._target_lag = target
                     logger.info(f"Sync stream target lag: {self._target_lag:.2f}s")
                 batch = []
                 for sid, lag in lags.items():
@@ -2489,6 +2552,7 @@ class OpenZone:
                     if not st.acquired and len(st.err_hist) >= 2 \
                             and abs(med3) <= lad.fast:
                         st.acquired = True
+                        st.join_realigned = False
                         # Reloading works against the current target, which is
                         # the only question the count asks. Otherwise unrelated
                         # interruptions accumulate over a session and re-align
@@ -2625,6 +2689,8 @@ class OpenZone:
                     st.stats["slew_ms"] = round(st.slew_s * 1000, 1)
                     st.stats["silent_s"] = round(
                         time.monotonic() - (st.last_lag_at or 0.0), 1)
+                if self._realign_log and self._group_locked():
+                    self._realign_log = []     # settled: the cap counts afresh
                 await self._record_samples(batch)
         except asyncio.CancelledError:
             pass
@@ -2644,7 +2710,7 @@ class OpenZone:
                 src = self._source
                 if src is None:
                     continue
-                if not _ws_clients():
+                if not _spectrum_watched():
                     continue
                 # Frames queue on a stalled app loop; drop rather than pile up.
                 if self._spectrum_post is not None \
@@ -2692,13 +2758,25 @@ class OpenZone:
                 "precomp_s": st.precomp_s, "target_lag_s": self._target_lag}
 
     async def _record_samples(self, rows: List[dict]):
-        """Append measurement rows to the session group's DB (best-effort)."""
+        """Queue measurement rows for the session group's DB (best-effort),
+        stamped now so a late flush keeps their time."""
         if not rows or _sdb is None:
             return
-        try:
-            await asyncio.to_thread(_sdb.write_samples, self._active_group, rows)
-        except Exception as e:
-            logger.debug(f"Sync sample write failed: {e}")
+        now = datetime.now()
+        for r in rows:
+            r.setdefault("ts", now)
+        self._sample_buf.setdefault(self._active_group or "", []).extend(rows)
+        if time.monotonic() - self._sample_flushed >= SAMPLE_FLUSH_S:
+            await self._flush_samples()
+
+    async def _flush_samples(self):
+        self._sample_flushed = time.monotonic()
+        buf, self._sample_buf = self._sample_buf, {}
+        for group, rows in buf.items():
+            try:
+                await asyncio.to_thread(_sdb.write_samples, group, rows)
+            except Exception as e:
+                logger.debug(f"Sync sample write failed: {e}")
 
     @staticmethod
     def _median(xs: List[float]) -> float:
@@ -2953,6 +3031,7 @@ class OpenZone:
         lat = (now - st.opened_at) - ct
         if lat < 0.0:
             return          # a superseded fetch or a clock step, not a latency
+        st.heard_since_load = True
         st.probe_hist = (st.probe_hist + [lat])[-PREROLL_READS:]
 
     @staticmethod
@@ -3267,14 +3346,25 @@ class OpenZone:
             # edge, where it plays early and no move of the reader can bring it
             # back — the one late-joiner failure the ladder cannot undo. Only
             # re-deriving the target with this device in it converges.
+            st.latency_s = measured
+            st.probing = False
+            if st.join_realigned:
+                self._park_stream(
+                    st, f"it still cannot be seated against the "
+                        f"{self._target_lag:.2f}s target after a re-align "
+                        f"around it",
+                    retry_s=STREAM_REALIGN_CAP_WINDOW_S)
+                return
+            st.join_realigned = True
             logger.warning(
                 f"Sync stream {st.name} cannot be seated against the group's "
                 f"{self._target_lag:.2f}s target (needs {precomp * 1000:.0f} ms "
-                f"of pre-comp) — re-aligning the zone around it")
-            st.latency_s = measured
-            st.probing = False
-            self._escalate_shortfall(
-                st, f"{st.name} rejoined needing a target this zone has not set")
+                f"of pre-comp) — re-aligning the zone around it, once")
+            # Past the interval floor: this is the one re-align it gets, and
+            # waiting out the floor would leave it playing early meanwhile.
+            self._request_realign(
+                st, f"{st.name} needs a target this zone has not set",
+                honour_interval=False)
             return
         if precomp is not None:
             st.latency_s = measured
@@ -3376,7 +3466,8 @@ class OpenZone:
         st.last_lag_at = time.monotonic()
 
     def _park_stream(self, st: _Stream, reason: str,
-                     quiet: bool = False) -> None:
+                     quiet: bool = False,
+                     retry_s: float = STREAM_PARK_RETRY_S) -> None:
         """Take an absent device out of the group until it answers again
         (open-zone.md §7.1).
 
@@ -3406,7 +3497,7 @@ class OpenZone:
         st.parks += 1
         st.yield_kind = ""
         st.yield_reason = ""
-        st.park_probe_at = now + STREAM_PARK_RETRY_S
+        st.park_probe_at = now + retry_s
         st.acquired = False
         st.err_hist = []
         st.lag_hist = []
@@ -3426,8 +3517,8 @@ class OpenZone:
             return
         logger.warning(
             f"Sync stream parking {st.name} — {reason}. Out of the group "
-            f"until it answers; the zone is not re-aligned for a device that "
-            f"is not on the network (park #{st.parks})")
+            f"until it answers, retried in {retry_s:.0f}s; the zone is not "
+            f"re-aligned for it (park #{st.parks})")
 
     # Per-device policy and locks
     def _policy_key(self, player_id: str) -> str:
@@ -3775,6 +3866,7 @@ class OpenZone:
             st.yield_kind = ""
             st.yield_reason = ""
             st.free_since = None
+            st.join_realigned = False      # a new return earns its own re-align
             # If it drops again between this probe and the LOAD, _launch_stream
             # parks it once more and the backoff simply resumes.
             st.reloads_since_align = 0     # back from absent, not failing
@@ -3979,19 +4071,25 @@ class OpenZone:
         if st.parked_since is not None:
             return       # absent: no rung applies, and the one above would
                          # re-LOAD the zone for it (_park_stream)
+        if self._source_starving():
+            return       # the source is short, not this device
         now = time.monotonic()
         if st.reloads_since_align >= STREAM_RELOADS_BEFORE_REALIGN:
+            if not st.heard_since_load:
+                # Never played since its LOAD: re-loading every other room
+                # cannot change that, so it waits out of the group instead.
+                st.noplay_parks += 1
+                self._park_stream(
+                    st, f"{reason}; it has not played since it was loaded",
+                    retry_s=min(STREAM_PARK_RETRY_S * 2 ** st.noplay_parks,
+                                STREAM_NOPLAY_RETRY_MAX_S))
+                return
             # Past this point a reload is not a slower rescue but one that
             # cannot work, so a re-align held off by its own floor waits — it
             # must not fall back to re-dropping this device's buffer for
             # nothing, which is a loop that outlasts the outage it is treating.
-            if (not self._realigning
-                    and (self._last_realign is None
-                         or now - self._last_realign
-                         > STREAM_REALIGN_MIN_INTERVAL_S)):
-                self._last_realign = now  # stamped on decision, not in the task
-                asyncio.create_task(self._realign_group(
-                    f"{reason}, after {st.reloads_since_align} reload(s)"))
+            self._request_realign(
+                st, f"{reason}, after {st.reloads_since_align} reload(s)")
             return
         # Rate-limited, and safe to lose to that limit: the rung below either
         # moved nothing or moved something the device did not follow, so a
@@ -4005,6 +4103,31 @@ class OpenZone:
             st.last_reload = now
             logger.warning(f"Sync stream escalating — {reason}")
             asyncio.create_task(self._reload_stream(st))
+
+    def _request_realign(self, st: _Stream, reason: str,
+                         honour_interval: bool = True) -> bool:
+        """Start a group re-align on ``st``'s behalf, within the cap
+        (open-zone.md §7.1). Past the cap ``st`` is parked instead.
+        False if nothing was started."""
+        if self._realigning:
+            return False
+        now = time.monotonic()
+        self._realign_log = [t for t in self._realign_log
+                             if now - t < STREAM_REALIGN_CAP_WINDOW_S]
+        if len(self._realign_log) >= STREAM_REALIGN_CAP_N:
+            self._park_stream(
+                st, f"the zone re-aligned {len(self._realign_log)} times in "
+                    f"{STREAM_REALIGN_CAP_WINDOW_S / 60:.0f} min without "
+                    f"settling ({reason})",
+                retry_s=STREAM_REALIGN_CAP_WINDOW_S)
+            return False
+        if (honour_interval and self._last_realign is not None
+                and now - self._last_realign <= STREAM_REALIGN_MIN_INTERVAL_S):
+            return False
+        self._last_realign = now      # stamped on decision, not in the task
+        self._realign_log.append(now)
+        asyncio.create_task(self._realign_group(reason))
+        return True
 
     async def _realign_group(self, reason: str) -> None:
         """Re-establish the whole group's timing, as at session start
@@ -4082,6 +4205,7 @@ class OpenZone:
                 st.interrupt_held = 0.0
                 st.preroll_frames = 0
                 st.opened_at = None
+                st.heard_since_load = False
                 # Supersedes any probe in flight: this re-LOADs the device
                 # anyway, and the probe aims at a target about to be cleared.
                 st.probing = False
@@ -4157,6 +4281,7 @@ class OpenZone:
         st.preroll_frames = 0
         st.opened_at = None
         st.probe_hist = []
+        st.heard_since_load = False
         # Re-measure on the lead this fetch opens instead of re-seating from
         # the model (_probe_reload). Needs a target to aim at; during pre-roll
         # the device is already on the shared lead and _end_preroll owns it.

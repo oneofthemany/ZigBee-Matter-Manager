@@ -36,6 +36,23 @@ function setConnectionStatus(connected) {
     el.setAttribute('aria-label', `Zigbee: ${label}`);
 }
 
+// Feeds the server computes only while asked (routes/websocket_routes.py
+// WATCHABLE). Held here so a reconnect re-asks for what the page still shows.
+const _watching = new Set();
+
+function _sendWatch(topic, on) {
+    if (state.socket && state.socket.readyState === WebSocket.OPEN) {
+        state.socket.send(JSON.stringify({ type: 'watch', topic, on }));
+    }
+}
+
+/** Ask for, or withdraw from, a costly feed such as `zone_spectrum`. */
+export function wsWatch(topic, on) {
+    if (on === _watching.has(topic)) return;
+    if (on) _watching.add(topic); else _watching.delete(topic);
+    _sendWatch(topic, on);
+}
+
 /**
  * Initialize WebSocket connection
  */
@@ -45,6 +62,7 @@ export function initWS() {
 
     state.socket.onopen = () => {
         setConnectionStatus(true);
+        for (const t of _watching) _sendWatch(t, true);
 
         // Skip the refresh fetches while anonymous (first-run setup wizard —
         // the WS itself is allowed, but /api/devices etc. would just 401).
@@ -99,8 +117,8 @@ export function initWS() {
                 return;
             }
 
-            // The zone spectrum arrives ~15x a second while a sync session is
-            // running. It goes straight out as its own event and returns here:
+            // The zone spectrum arrives ~15x a second while this page watches
+            // it (media.js _specWatch). It goes straight out as its own event and returns here:
             // routing a display feed through the main switch below would run
             // the whole dispatch — and anything else listening on it — at
             // frame rate for a decoration.

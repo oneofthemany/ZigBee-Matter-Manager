@@ -37,6 +37,9 @@ GAP_LOG_EVERY_S = 5.0
 
 # Decoding ahead of a seam (open-zone.md §4.1c).
 DECODE_HW_S = 1.0          # read-ahead of the decoder that is playing
+# A live ffmpeg can hang inside its own reconnect without exiting, and read()
+# would wait on it forever while the zone starves.
+DECODE_STALL_S = 10.0
 PREFETCH_LEAD_S = 20.0     # successor starts this long before the item ends
 PREFETCH_HEAD_S = 2.0      # successor's read-ahead beyond any crossfade
 SKIP_HEAD_S = 1.0          # a skip splices once this much is in hand
@@ -457,6 +460,7 @@ class MediaSource:
         self._task: Optional[asyncio.Task] = None
         self._running = False
         self._restarts = 0
+        self._stalls = 0
         self._last_error = ""
 
         self._xfade_s = max(0.0, float(crossfade_s))
@@ -659,7 +663,13 @@ class MediaSource:
                 await self._throttle()
                 if self._skip_dec is not None:
                     continue
-                data = await dec.read()
+                try:
+                    data = await asyncio.wait_for(dec.read(), DECODE_STALL_S)
+                except asyncio.TimeoutError:
+                    self._stalls += 1
+                    logger.warning(f"Sync decoder for {self.url[:60]} produced no "
+                                   f"audio for {DECODE_STALL_S:.0f}s — restarting it")
+                    break
                 if not data:
                     break
                 self._commit(data)
@@ -1045,6 +1055,7 @@ class MediaSource:
             "underruns": self._ring.underruns,
             "underrun_ms": round(self._ring.underrun_samples * 1000 / self._rate, 1),
             "restarts": self._restarts,
+            "stalls": self._stalls,
             "decoding": bool(self._dec and self._dec.alive),
             "decoding_ahead": bool(self._next and self._next.alive),
             "gapless": self._gapless,

@@ -4,7 +4,7 @@ Extracted from main.py.
 """
 import json
 import logging
-from typing import Dict, Optional
+from typing import Dict, Optional, Set
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from modules.json_helpers import prepare_for_json
@@ -16,6 +16,9 @@ from modules.auth_network import get_network_resolver
 
 logger = logging.getLogger("websocket")
 
+# Feeds sent only to sockets that ask for them (ConnectionManager.handle_message).
+WATCHABLE = frozenset({"zone_spectrum"})
+
 
 class ConnectionManager:
     """Manages WebSocket connections for real-time updates."""
@@ -26,6 +29,9 @@ class ConnectionManager:
         # setup-phase sockets are absent. Used to hang up on a user whose
         # credentials changed and for per-user sends; broadcast goes to all.
         self._owners: Dict[WebSocket, str] = {}
+        # ws -> feeds it asked for. A feed in WATCHABLE is costly to produce,
+        # so it is computed and sent only while some socket watches it.
+        self._watches: Dict[WebSocket, Set[str]] = {}
 
     async def connect(self, ws: WebSocket, username: Optional[str] = None):
         await ws.accept()
@@ -38,7 +44,41 @@ class ConnectionManager:
         if ws in self.active_connections:
             self.active_connections.remove(ws)
         self._owners.pop(ws, None)
+        self._watches.pop(ws, None)
         logger.info(f"WebSocket disconnected. Total connections: {len(self.active_connections)}")
+
+    def handle_message(self, ws: WebSocket, text: str) -> None:
+        """A client message. Only `{"type": "watch", "topic", "on"}` means
+        anything; the rest is ignored, as it always was."""
+        try:
+            msg = json.loads(text)
+        except ValueError:
+            return
+        if not isinstance(msg, dict) or msg.get("type") != "watch":
+            return
+        topic = msg.get("topic")
+        if topic not in WATCHABLE or ws not in self.active_connections:
+            return
+        topics = self._watches.setdefault(ws, set())
+        if msg.get("on"):
+            topics.add(topic)
+        else:
+            topics.discard(topic)
+
+    def watching(self, topic: str) -> bool:
+        return any(topic in t for t in self._watches.values())
+
+    async def send_topic(self, topic: str, message: dict) -> None:
+        """Send to the sockets watching `topic` only."""
+        targets = [ws for ws, t in self._watches.items() if topic in t]
+        if not targets:
+            return
+        json_msg = json.dumps(prepare_for_json(message))
+        for ws in targets:
+            try:
+                await ws.send_text(json_msg)
+            except Exception:
+                self.disconnect(ws)
 
     async def send_to_user(self, username: str, message: dict) -> int:
         """Send to every socket authenticated as `username`; returns the count."""
@@ -190,6 +230,7 @@ def register_websocket_routes(app: FastAPI):
             while True:
                 data = await ws.receive_text()
                 logger.debug(f"WebSocket received: {data}")
+                manager.handle_message(ws, data)
         except WebSocketDisconnect:
             manager.disconnect(ws)
         except Exception as e:

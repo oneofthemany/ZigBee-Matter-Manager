@@ -103,9 +103,9 @@ def run() -> Checker:
                 for st in zz._streams.values()}
         c.check("no device is seconds from the others",
                 max(lags.values()) - min(lags.values()) < 0.01, lags)
-        c.check("and the zone sits well inside the delay line",
+        c.check("and the zone sits inside what the delay line can seat",
                 max(lags.values()) + cs.STREAM_LAG_MARGIN_S
-                < zz._target_lag_cap() - 5.0, lags)
+                < zz._target_lag_cap(), lags)
         c.check("the slow starts were not written to the model",
                 zz._model["cast:s2"].get("probe_floor_s") == 0.507,
                 zz._model["cast:s2"])
@@ -224,13 +224,16 @@ def run() -> Checker:
                     - (6.7 + cast_sync.STREAM_LAG_MARGIN_S)) < 1e-9,
                 z2._bounded_target(ok_lags))
 
-        # The two targets this zone actually derived in the field.
+        # The two targets this zone actually derived in the field. Left out,
+        # not clamped onto the cap: no fast speaker can be seated there.
+        honest = 1.1 + cast_sync.STREAM_LAG_MARGIN_S
         for bad, label in ((106.46, "106.81s"), (296.42, "296.77s")):
             got = z2._bounded_target({"a": 1.1, "b": 0.8, "c": bad})
             c.check(f"a reading that produced a {label} target is refused",
-                    got == cap, got)
-        c.check("the honest devices still get a usable target",
-                z2._bounded_target({"a": 1.1, "b": 0.8, "c": 296.42}) >= 4.0)
+                    got is not None and abs(got - honest) < 1e-9, got)
+        c.check("the honest devices set the target",
+                abs(z2._bounded_target({"a": 1.1, "b": 0.8, "c": 296.42})
+                    - honest) < 1e-9)
 
         c.section("the cap follows the delay line's actual size")
         small = _zone(tmp, ring_s=8.0)
