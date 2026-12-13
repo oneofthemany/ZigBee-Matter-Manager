@@ -217,7 +217,7 @@ def _tuya(c: Checker) -> None:
     def handler(sleepy, echo):
         dev = NS(ieee="aa:bb:cc:00:00:00:20:20", state={}, _is_battery_powered=lambda: sleepy,
                  zigpy_dev=NS(model="TS0601", manufacturer="_TZE200_test"))
-        dev.update_state = lambda d: dev.state.update(d)
+        dev.update_state = lambda d, qos=None, endpoint_id=None: dev.state.update(d)
         h = object.__new__(TuyaClusterHandler)
         h.device, h._seq, h._echo = dev, 0, {}
         h._dp_map = {102: TuyaDP(102, "presence_sensitivity")}
