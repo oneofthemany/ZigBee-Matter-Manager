@@ -143,6 +143,10 @@ function detectPane(c) {
         </div>
         ${tip(`Needs object detection enabled in the ZMM Manager. Left blank, detection shares the stream on the
             Stream tab — one connection to the camera. A sub-stream is a second connection, but much less work for the hub.`)}
+        ${tip(`<strong>Finding it:</strong> <em>Read streams</em> on the Stream tab lists the camera's streams with their
+            sizes — the small one is the sub-stream. Otherwise it's usually a sibling of the main path
+            (<code>/s1</code>, <code>/102</code>, <code>subtype=1</code>, <code>_sub</code>, <code>/stream2</code>).
+            Same login, no password in the URL. Docs → Cameras → <em>Sub-stream for detection</em>.`)}
         ${c.id && c.detect?.enabled ? `<button type="button" class="btn btn-sm btn-outline-secondary mt-2" id="cf_last">
             <i class="fas fa-image me-1"></i>Last detection</button><div id="cf_last_view" class="mt-2"></div>` : ''}`;
 }

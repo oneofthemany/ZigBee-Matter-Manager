@@ -161,8 +161,10 @@ stream, but it does not ask a loopback client for a password.
 
 A camera's **low-resolution stream for detection** is optional. Set, it is a
 second go2rtc stream (`zmmd_<id>`) and a second connection to the camera, in
-exchange for much less decoding work — worth it on a small CPU with a
-high-resolution main stream. Detection needs go2rtc running either way.
+exchange for much less decoding work: ffmpeg decodes every frame it is given
+before dropping to 2 fps, and one camera's decoder fell from 49% to 4% of a
+core on its sub-stream. Detection needs go2rtc running either way. Finding and
+checking a sub-stream: [cameras.md](cameras.md) §Sub-stream for detection.
 
 ## Backends
 

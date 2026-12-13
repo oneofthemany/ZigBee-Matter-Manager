@@ -49,6 +49,52 @@ camera** and **Edit** open one window with a tab each for **Stream**,
 Discovery is multicast, so it only finds cameras on the hub's own network, and
 must be tried from the hub — a laptop on Wi-Fi often misses the replies.
 
+### Sub-stream for detection
+
+If the camera does object detection, give it a **Low-resolution stream** on its
+**Detection** tab. Detection only looks at 2 frames a second at 640×360, but
+ffmpeg still has to decode every frame of whatever stream it is given. On the
+main stream of a typical 1080p–4K camera that is half a core of a small hub; on
+the camera's sub-stream it is a few percent (one camera here went from 49% to
+4% of a core). Live view and recording keep using the main stream.
+
+**Finding the sub-stream.** Most cameras send two or more streams of the same
+picture at different sizes.
+
+- **ONVIF cameras:** **Read streams** on the Stream tab lists each profile with
+  its size. The small one (often 640×360 or 640×480) is the sub-stream. Picking
+  it fills the Stream URL, so pick it, copy the URL, pick the large one again
+  for live view, and paste the copy into the Detection tab.
+- **By hand:** the usual paths below. They are common, not guaranteed; the
+  camera's manual or its web page has the real one.
+
+| Camera | Main stream | Sub-stream |
+|---|---|---|
+| Hikvision, and most cameras built on it (Annke and others) | `/Streaming/Channels/101` | `/Streaming/Channels/102` |
+| Dahua, Amcrest, Lorex | `/cam/realmonitor?channel=1&subtype=0` | `…&subtype=1` |
+| Reolink | `/h264Preview_01_main` | `/h264Preview_01_sub` |
+| TP-Link Tapo | `/stream1` | `/stream2` |
+| Uniview | `/media/video1` | `/media/video2` |
+| EvoStream-based cameras | `/s0` | `/s1` |
+
+**What to enter.** The full RTSP URL without a username or password: the
+detection stream uses the camera's existing login. It must show the **same
+view** as the main stream, only smaller. Zones are stored as fractions of the
+picture and every stream is stretched to the same frame, so a different aspect
+ratio is fine, but a cropped sub-stream would move them.
+
+**Checking it.** Many cameras refuse any path, real or not, until they see the
+login, so the only proof is to save it and look. Walk past the camera: the
+Detection tab's **Last detection** should show you boxed. That picture comes
+from the detection stream, so it should frame the same view as the live tile; a
+crop shows there. `GET /api/cameras/vision` (admin) gives each camera's
+`online` and a `frames` count that keeps rising; a wrong path leaves it offline.
+To undo, clear the field: detection goes back to the main stream.
+
+The sub-stream is a second connection to the camera (go2rtc names it
+`zmmd_<id>`; [vision.md](vision.md) §One connection per camera). Most cameras
+allow several; a camera that allows only one will drop live view or detection.
+
 ## go2rtc
 
 ZMM writes go2rtc's whole config:
