@@ -74,6 +74,21 @@ FAVOURITE_IDS_TYPES = {"TRACK": "track", "ALBUM": "album",
                        "ARTIST": "artist", "PLAYLIST": "playlist"}
 
 
+def _http_status(exc) -> Optional[int]:
+    """HTTP status behind a tidalapi failure, or None.
+
+    tidalapi re-raises some HTTPErrors as its own exception types, so the
+    response is looked for on the exception and down its cause chain."""
+    for _ in range(4):
+        if exc is None:
+            return None
+        code = getattr(getattr(exc, "response", None), "status_code", None)
+        if isinstance(code, int):
+            return code
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
 def _quality_enum(tidalapi, want: str):
     """Map our quality name to a tidalapi Quality enum, defensive across versions.
 
@@ -136,6 +151,15 @@ class TidalAccount:
         self._fav_ids: dict = {k: set() for k in FAVOURITE_KINDS}
         self._fav_built_at: float = 0.0
         self._fav_task: Optional[asyncio.Task] = None
+        # Token renewal (see _guard_requests). Re-entrant: renewal persists,
+        # and both run under it so two threads never write the file at once.
+        self._auth_lock = threading.RLock()
+        # The access token last written to this user's file; a session whose
+        # token differs has been renewed and is written back.
+        self._persisted_token: Optional[str] = None
+        # Set when TIDAL refused to renew this login: status reports logged
+        # out, and the warning is logged once rather than per request.
+        self._auth_failed = False
 
     @property
     def session_path(self) -> str:
@@ -160,12 +184,83 @@ class TidalAccount:
                     saved.get("refresh_token"),
                     saved.get("expiry_time"),
                 )
+                self._persisted_token = saved.get("access_token")
                 if ok and self._session.check_login():
                     logger.info(f"Tidal session restored for {self.username}")
                 else:
                     logger.info(f"Tidal saved session invalid for {self.username} — login required")
+            self._guard_requests()
+            # Loading may itself have renewed an expired token.
+            self._persist_if_renewed()
         except Exception as e:
             logger.warning(f"Tidal session init failed for {self.username}: {e}")
+
+    # Token renewal
+    def _guard_requests(self) -> None:
+        """Route every TIDAL API call this session makes through renewal.
+
+        Every tidalapi call (track, search, favourites, get_stream…) goes
+        through ``session.request.request``, so wrapping it once covers them
+        all. tidalapi renews by itself only when TIDAL's message says the
+        token has expired; any other 401 reached the caller, and a token it
+        did renew was never written back, so a restart reloaded the old one.
+        Here a 401 renews and retries once, and any change of token is saved.
+        """
+        req = getattr(self._session, "request", None)
+        inner = getattr(req, "request", None)
+        if not callable(inner) or getattr(inner, "_zmm_guarded", False):
+            return
+
+        def guarded(*args, **kwargs):
+            sent = getattr(self._session, "access_token", None)
+            try:
+                resp = inner(*args, **kwargs)
+            except Exception as e:
+                if _http_status(e) != 401 or not self._renew_login(sent):
+                    raise
+                resp = inner(*args, **kwargs)   # once; a second 401 is raised
+            self._persist_if_renewed()
+            return resp
+
+        guarded._zmm_guarded = True
+        req.request = guarded
+
+    def _renew_login(self, sent_token: Optional[str]) -> bool:
+        """Renew the access token after a 401; True when a retry is worth it."""
+        with self._auth_lock:
+            s = self._session
+            if s is None:
+                return False
+            # Another thread renewed while this request was in flight.
+            if s.access_token and s.access_token != sent_token:
+                return True
+            refresh = getattr(s, "refresh_token", None)
+            reason = "no refresh token saved"
+            ok = False
+            if refresh:
+                try:
+                    ok = bool(s.token_refresh(refresh))
+                    reason = "TIDAL refused the refresh token"
+                except Exception as e:
+                    reason = str(e) or type(e).__name__
+            if ok:
+                logger.info(f"Tidal login renewed for {self.username}")
+                self._auth_failed = False
+                self._persist_if_renewed()
+                return True
+            if not self._auth_failed:
+                logger.warning(f"Tidal login for {self.username} could not be "
+                               f"renewed ({reason}) — a fresh login is needed")
+            self._auth_failed = True
+            return False
+
+    def _persist_if_renewed(self) -> None:
+        token = getattr(self._session, "access_token", None)
+        if not token or token == self._persisted_token:
+            return
+        with self._auth_lock:
+            if token != self._persisted_token:
+                self._persist_session()
 
     # Session persistence
     def _load_session_file(self) -> Optional[dict]:
@@ -195,6 +290,8 @@ class TidalAccount:
                 os.chmod(self.session_path, 0o600)
             except OSError:
                 pass
+            self._persisted_token = s.access_token
+            self._auth_failed = False
             logger.info(f"Tidal session persisted for {self.username}")
         except Exception as e:
             logger.warning(f"Tidal session persist failed for {self.username}: {e}")
@@ -229,6 +326,10 @@ class TidalAccount:
             return {"state": "unavailable"}
         if self._pending:
             return {"state": "pending", "link": self._login_link}
+        if self._auth_failed:
+            # TIDAL refused to renew the login; the file is kept, but only a
+            # fresh login will work again.
+            return {"state": "logged_out"}
         try:
             if self._session and await asyncio.to_thread(self._session.check_login):
                 user = getattr(self._session, "user", None)
@@ -251,6 +352,9 @@ class TidalAccount:
         import tidalapi
         self._session = tidalapi.Session()
         self._session.audio_quality = _quality_enum(tidalapi, self._quality)
+        self._persisted_token = None
+        self._auth_failed = False
+        self._guard_requests()
 
     # URL resolution (registered with the controller for media_type="tidal")
     async def resolve_url(self, source_id: str, provider: Optional[str] = None):
