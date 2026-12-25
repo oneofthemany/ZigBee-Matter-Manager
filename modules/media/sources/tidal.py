@@ -74,6 +74,10 @@ FAVOURITE_IDS_TYPES = {"TRACK": "track", "ALBUM": "album",
                        "ARTIST": "artist", "PLAYLIST": "playlist"}
 
 
+class TidalLoginError(Exception):
+    """Why a Tidal login could not start; the message is shown to the user."""
+
+
 def _http_status(exc) -> Optional[int]:
     """HTTP status behind a tidalapi failure, or None.
 
