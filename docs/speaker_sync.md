@@ -849,6 +849,12 @@ its own session, login flow, favourites cache and quality-swap lock. Logins
 are stored as `data/media/tidal/<username>.json`, mode 0600. Nothing below the
 source changed: the controller, queue and players know only items and URLs.
 
+**Linking starts from nothing.** Only users with a file are loaded at start,
+so the account the login route creates has no session yet; `login_start()`
+builds it before asking TIDAL for a link. When the login cannot start it
+raises `TidalLoginError` naming the cause (tidalapi missing, a session that
+could not be built, TIDAL refusing), and the route shows that message.
+
 **Ownership travels with the playback.** Most Tidal work happens with no
 request in scope: queue auto-advance, restart resume, a zone's timeline,
 radio top-up, Cast lyrics, a speaker fetching a manifest, an automation rule.
