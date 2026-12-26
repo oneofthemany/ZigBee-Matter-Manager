@@ -18,8 +18,13 @@ read the log, set Wi-Fi, read device facts, back up, flash and restore.
 Only USB serial ports whose USB vendor is Espressif (`303a`) are offered, and
 never the one `zigbee.port` resolves to — checked again on every request, so
 a port named by hand is refused just the same. The container gets every
-`/dev/ttyACM*` and `/dev/ttyUSB*` present at start, the radio among them; a
-speaker plugged in later needs a container restart to appear.
+`/dev/ttyACM*` and `/dev/ttyUSB*` present at start, the radio among them. A
+speaker plugged in later appears without a restart: `build.sh` binds the
+host's `/dev` and adds `--device-cgroup-rule 'c 166:* rmw'`, so a new
+`ttyACM` node shows up and can be opened. The rule covers ttyACM (major 166)
+only, the class Espressif's USB-Serial/JTAG enumerates as; other device nodes
+are visible by name but cannot be opened. Takes effect once the container is
+recreated with the new `build.sh`.
 
 ## Resets
 

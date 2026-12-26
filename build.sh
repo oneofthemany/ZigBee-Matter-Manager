@@ -1077,6 +1077,11 @@ SYSCTL
         ok "Mounted /dev/serial (stable by-id coordinator names)"
     fi
 
+    # ── Speakers plugged in after start (docs/esp-serial.md) ──
+    # The /dev bind shows nodes created later; the rule lets only ttyACM (major 166) open.
+    run_args+=(--device-cgroup-rule 'c 166:* rmw' --volume /dev:/dev)
+    ok "Hot-plug: ttyACM ports plugged in later reach the container"
+
     # ── USB bus access for USBDEVFS_RESET (MultiPAN CPC state cleanup) ──
     if [[ -d /dev/bus/usb ]]; then
         run_args+=(-v /dev/bus/usb:/dev/bus/usb)
