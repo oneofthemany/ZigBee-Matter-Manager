@@ -29,6 +29,8 @@ Object.assign(window, {
     frameAddTab, frameRenameTab, frameRemoveTab, frameMoveTab, frameToggleTabGroup,
 });
 
+import { dropSocket, socketLiveness, watchLiveness } from './ws-liveness.js';
+
 const log = zmmLog('frames-page');
 
 let socket = null;
@@ -117,11 +119,22 @@ function setConnected(ok) {
  * message type other than device_updated is ignored here on purpose; this page
  * has no logs, no packet flow, no pairing UI.
  */
+const liveness = socketLiveness(
+    () => { if (socket?.readyState === WebSocket.OPEN) socket.send('{"type":"ping"}'); },
+    () => {
+        clearTimeout(reconnectTimer);
+        dropSocket(socket);
+        setConnected(false);
+        initWS();
+    });
+
 function initWS() {
+    liveness.connecting();
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
     socket.onopen = () => {
+        liveness.heard();
         reconnectDelay = 1000;
         setConnected(true);
         // Updates sent while the socket was down are never replayed.
@@ -130,6 +143,7 @@ function initWS() {
     };
 
     socket.onmessage = ev => {
+        liveness.heard();
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
 
@@ -212,6 +226,7 @@ async function start() {
     if (drawn.value) renderFrame();
     initWS();
     document.addEventListener('visibilitychange', onVisible);
+    watchLiveness(liveness);
     // Header presence badge — same gating as the manager (main.js).
     if (window.initPresenceBadge) window.initPresenceBadge();
 }

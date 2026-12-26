@@ -52,6 +52,11 @@ def _default_raise(severity, source, title, message, dedupe_key=None, data=None)
     return raise_alert(severity, source, title, message, dedupe_key=dedupe_key, data=data)
 
 
+def _open_alerts() -> List[Dict[str, Any]]:
+    from modules.app_alerts import get_alert_center
+    return [a for a in get_alert_center().list_alerts() if a.get("source") == SOURCE]
+
+
 def _default_resolve(dedupe_key):
     from modules.app_alerts import resolve_alert
     return resolve_alert(dedupe_key)
@@ -138,6 +143,8 @@ class MeshWatch:
         self._resolve = resolve_alert
         self._off_loop = off_loop
         self._spawn = spawn
+        # Nothing is heard while the hub is down: silence counts from here.
+        self.started = clock()
         self.lost: Dict[str, Dict[str, Any]] = {}
         # child ieee -> last-known parent ieee; kept until a newer one is seen
         self.parents: Dict[str, str] = {}
@@ -228,6 +235,22 @@ class MeshWatch:
         ieee = getattr(app, "ieee", None)
         return str(ieee) if ieee is not None else None
 
+    # ── startup ──────────────────────────────────────────────────────────
+
+    def resume(self, alerts: List[Dict[str, Any]]) -> None:
+        """Take up the alerts a previous run left open: they outlive it on disk,
+        and only a device held here as lost or silent clears its own."""
+        for a in alerts:
+            key, ieee = a.get("dedupe_key"), (a.get("data") or {}).get("ieee")
+            dev = self._devices().get(ieee)
+            seen = (getattr(dev, "last_seen", 0) or 0) / 1000.0
+            if dev is None or seen > a.get("ts", 0):
+                self._clear(key)
+            elif key == lost_key(ieee):
+                self.lost[ieee] = {"since": a["ts"], "last_seen": seen}
+            elif key == router_key(ieee):
+                self.silent[ieee] = {"since": a["ts"], "children": a["data"].get("children") or []}
+
     # ── tick ─────────────────────────────────────────────────────────────
 
     def tick(self) -> None:
@@ -306,7 +329,8 @@ class MeshWatch:
             if ieee in self.silent:
                 self._router_back(ieee)
             return
-        if ieee in self.silent:
+        from device.state import CONSIDER_UNAVAILABLE_MAINS
+        if ieee in self.silent or now - self.started < CONSIDER_UNAVAILABLE_MAINS:
             return
         kids = self.children_of(ieee)
         self.silent[ieee] = {"since": now, "children": kids}
@@ -337,7 +361,7 @@ class MeshWatch:
         age = now - seen_ms / 1000.0
         interval, source = expected_interval(dev, self._requested_max(ieee))
         limit = lost_after(interval)
-        if age <= limit or ieee in self.lost:
+        if min(age, now - self.started) <= limit or ieee in self.lost:
             return
         parent = self.parents.get(ieee)
         self.lost[ieee] = {"since": now, "last_seen": seen_ms / 1000.0, "interval_sec": interval,
@@ -462,7 +486,8 @@ class MeshWatch:
             return False
         starts = [t for t in self.rescue_starts.get(ieee, []) if now - t < DAY]
         self.rescue_starts[ieee] = starts
-        if starts and now - starts[-1] < RESCUE_COOLDOWN_SEC:
+        # A start counts as one: the rescues of the run before are not known.
+        if now - max(starts[-1:] + [self.started]) < RESCUE_COOLDOWN_SEC:
             return False
         if len(starts) >= RESCUE_MAX_PER_DAY:
             return False
@@ -542,6 +567,10 @@ def install(service, **kw) -> MeshWatch:
     bans = getattr(service, "ban_manager", None)
     if bans is not None and hasattr(bans, "add_rule"):
         bans.add_rule(_refuses)
+    try:
+        _watch.resume(_open_alerts())
+    except Exception as e:
+        logger.warning(f"Open mesh alerts not taken up: {type(e).__name__}: {e}")
     return _watch
 
 

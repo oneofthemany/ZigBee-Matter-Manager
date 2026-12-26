@@ -62,6 +62,11 @@ async def _protocol(c: Checker) -> None:
     c.check("unknown feeds and junk are ignored", m._watches.get(a) == set(),
             m._watches.get(a))
 
+    c.check("a ping is answered, so a page can tell its socket is alive",
+            m.handle_message(a, json.dumps({"type": "ping"})) == {"type": "pong"})
+    c.check("nothing else is", m.handle_message(a, _watch("zone_spectrum", False)) is None
+            and m.handle_message(a, "not json") is None)
+
     m.handle_message(b, _watch("zone_spectrum", True))
     m.disconnect(b)
     c.check("a closed socket stops watching", not m.watching("zone_spectrum"))

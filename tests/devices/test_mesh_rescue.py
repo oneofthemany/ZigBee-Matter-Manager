@@ -20,6 +20,7 @@ from modules.device_ban import DeviceBanManager
 COORD = "00:00:00:00:00:00:00:00"
 S1, S2, S3 = SENSOR, SENSOR2, CHATTY
 R1, R2 = ROUTER, "bb:00:00:00:00:00:00:02"
+UP = 48 * H     # the hub has long been listening, unless a test says otherwise
 STRANGER = "ee:00:00:00:00:00:00:99"
 
 
@@ -62,6 +63,7 @@ def _world(slow=0):
     svc.pairing_expiration = 0
     svc.ban_manager = DeviceBanManager(str(Path(tempfile.mkdtemp()) / "banned.json"))
     w, alerts, resolved = _watch(svc, clock)
+    w.started -= UP
     svc.ban_manager.add_rule(w.refuses)
     spawned = []
     w._spawn = spawned.append
@@ -242,16 +244,73 @@ def _rescues(c: Checker):
     c.check("what they pair is not refused", not x.svc.ban_manager.is_banned(STRANGER))
 
 
+def _startup(c: Checker):
+    c.section("silence counts only while the hub is listening")
+    x = _world()
+    w, svc, clock = x.w, x.svc, x.clock
+    for d in svc.devices.values():
+        d.hear(clock.t - 30 * H)
+    svc.devices[R1].available = svc.devices[R2].available = False
+    w.started = clock.t
+    clock.t += 60
+    w.tick()
+    c.check("after a 30 h outage nothing is lost, silent or rescued",
+            not w.lost and not w.silent and w.window is None and not x.alerts, x.alerts)
+    svc.devices[S1].hear(clock.t)
+    w.heard(S1)
+    clock.t += 6 * H
+    w.tick()
+    c.check("one still silent through a whole limit of listening is lost", S2 in w.lost, w.lost)
+    c.check("with its real silence in the alert", any("36 h" in a.msg for a in x.alerts), x.alerts)
+    c.check("one heard since is not", S1 not in w.lost, w.lost)
+    c.check("a router waits its own 25 h", not w.silent, w.silent)
+    clock.t += 19 * H
+    w.tick()
+    c.check("then is silent", R1 in w.silent, w.silent)
+
+    c.section("a restart takes up the alerts it left open")
+    x = _world()
+    w, svc, clock = x.w, x.svc, x.clock
+    w.started = clock.t
+    ago = clock.t - 5 * H
+    for d in (S1, R1):
+        svc.devices[d].hear(ago - 8 * H)
+    svc.devices[R1].available = False
+
+    def alert(key, ieee, **data):
+        return {"dedupe_key": key(ieee), "ts": ago, "data": {"ieee": ieee, **data}}
+    gone = "cc:00:00:00:00:00:00:01"
+    w.resume([alert(mw.lost_key, S1), alert(mw.lost_key, S2), alert(mw.lost_key, gone),
+              alert(mw.router_key, R1, children=[S1])])
+    c.check("the ones still silent stay lost and silent", set(w.lost) == {S1} and set(w.silent) == {R1}, (w.lost, w.silent))
+    c.check("one heard since, and one removed, are cleared",
+            sorted(x.resolved) == sorted([mw.lost_key(S2), mw.lost_key(gone)]), x.resolved)
+    clock.t += 60
+    w.tick()
+    c.check("no new alert", not x.alerts, x.alerts)
+    c.check("and no rescue in the first 30 min", w.window is None, w.window)
+    clock.t += 30 * 60
+    w.tick()
+    c.check("then one", w.window and w.window["ieee"] == S1, w.window)
+    w.heard(S1)
+    w.heard(R1)
+    c.check("a frame clears what the run before raised",
+            {mw.lost_key(S1), mw.router_key(R1)} <= set(x.resolved), x.resolved)
+
+
 def _wiring(c: Checker):
     c.section("wired into the service")
     from core.service import ZigbeeService
     svc = _world().svc
     saved, ended = [], []
     svc._save_json = lambda path, data: saved.append((path, dict(data)))
-    was = mw._watch
+    was, alerts = mw._watch, mw._open_alerts
     try:
+        mw._open_alerts = lambda: [{"dedupe_key": mw.lost_key(S1), "ts": svc.devices[S1].last_seen / 1000 + 1,
+                                    "data": {"ieee": S1}}]
         mw.install(svc)
         mw.install(svc)
+        c.check("starting takes up the open alerts", S1 in mw._watch.lost, mw._watch.lost)
         c.check("starting twice adds one rule", svc.ban_manager._rules.count(mw._refuses) == 1)
         out = ZigbeeService.set_switched(svc, R2, True)
         c.check("the switched mark is saved with the device settings", out["success"] and out["mesh"]["switched"]
@@ -267,7 +326,7 @@ def _wiring(c: Checker):
             asyncio.run(ZigbeeService.permit_join(svc, seconds))
         c.check("opening and closing joining both end a rescue", len(ended) == 2, ended)
     finally:
-        mw._watch = was
+        mw._watch, mw._open_alerts = was, alerts
 
 
 def run() -> Checker:
@@ -275,6 +334,7 @@ def run() -> Checker:
     _routers(c)
     _weak(c)
     _rescues(c)
+    _startup(c)
     _wiring(c)
     return c
 

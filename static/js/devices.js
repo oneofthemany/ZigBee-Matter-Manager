@@ -109,6 +109,8 @@ export function renderLastDevices() {
 // call this within a few hundred ms of each other, which rebuilt the whole
 // tbody twice — the second rebuild being a visible flicker for no new data.
 let _devicesInFlight = null;
+// Live updates that arrived during that request: its answer may be older.
+let _arrivedInFlight = [];
 // Fingerprint of the last payload we rendered, to skip a no-op re-render.
 let _lastDevicesKey = null;
 
@@ -132,12 +134,17 @@ export async function fetchAllDevices(force = false) {
             const devices = await res.json();
 
             log.log(`Received ${devices.length} devices.`);
+            const before = new Map(Object.values(state.deviceCache).map(d => [d.ieee, JSON.stringify(d)]));
             state.devices = devices; // Update state
             // The cache used to be filled while rendering rows, which meant a
             // filtered table left everything else out of it — and Frames, which
             // reads state from the cache, showed those devices with no state at
             // all. Seed it from the payload instead, before any filter applies.
             cacheDevices(devices);
+            for (const { ieee, data } of _arrivedInFlight) {
+                const dev = state.deviceCache[ieee];
+                if (dev) mergeUpdate(dev, data);
+            }
 
             const key = JSON.stringify(devices);
             try { sessionStorage.setItem(LAST_DEVICES_KEY, key); } catch (e) { /* quota / blocked */ }
@@ -150,6 +157,7 @@ export async function fetchAllDevices(force = false) {
             }
 
             try { dismissKnownDevices(state.devices); } catch(e) {}
+            showRefetched(devices.filter(d => before.has(d.ieee) && before.get(d.ieee) !== JSON.stringify(d)));
 
         } catch (e) {
             log.error("Failed to fetch devices:", e);
@@ -158,10 +166,35 @@ export async function fetchAllDevices(force = false) {
             if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="text-center text-danger">Error loading devices: ${escapeHtml(e.message)}</td></tr>`;
         } finally {
             _devicesInFlight = null;
+            _arrivedInFlight = [];
         }
     })();
 
     return _devicesInFlight;
+}
+
+/** Whatever shows one device follows a refetch as it does a live update: the
+ *  updates missed while disconnected are never sent again. */
+function showRefetched(changed) {
+    for (const d of changed) {
+        try {
+            window.dispatchEvent(new CustomEvent('zmm-device-updated', { detail: { ieee: d.ieee, data: d.state } }));
+            window.framesHandleDeviceUpdate?.(d.ieee);
+            if (d.ieee === state.currentDeviceIeee
+                && document.getElementById('capModal')?.classList.contains('show')) refreshModalState(d);
+        } catch (e) {
+            log.error(`[${d.ieee}] not redrawn after a refetch:`, e);
+        }
+    }
+}
+
+/** One live update into the device it is about. */
+function mergeUpdate(dev, data) {
+    dev.state = { ...dev.state, ...data };
+    if (data.last_seen) dev.last_seen_ts = data.last_seen;
+    for (const k of ['available', 'lqi', 'rssi']) {
+        if (data[k] !== undefined) dev[k] = data[k];
+    }
 }
 
 export function renderDeviceTable() {
@@ -425,16 +458,8 @@ export function handleDeviceUpdate(payload) {
 
     if (devIndex !== -1) {
         // 2. Update the device state in memory
-        // We merge the new data into the existing state object to preserve existing keys
-        state.devices[devIndex].state = { ...state.devices[devIndex].state, ...payload.data };
-        // DEBUG LOGGING:
-        //log.log("2. Current Open Device:", state.currentDeviceIeee);
-
-        // Update metadata if present
-        if (payload.data.last_seen) state.devices[devIndex].last_seen_ts = payload.data.last_seen;
-        if (payload.data.available !== undefined) state.devices[devIndex].available = payload.data.available;
-        if (payload.data.lqi !== undefined) state.devices[devIndex].lqi = payload.data.lqi;
-        if (payload.data.rssi !== undefined) state.devices[devIndex].rssi = payload.data.rssi;
+        mergeUpdate(state.devices[devIndex], payload.data);
+        if (_devicesInFlight) _arrivedInFlight.push(payload);
 
         // Update the cache as well
         state.deviceCache[payload.ieee] = state.devices[devIndex];

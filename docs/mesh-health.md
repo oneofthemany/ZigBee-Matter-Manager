@@ -51,8 +51,13 @@ hub. ZMM Manager lists and streams the rotations (`zigbee.log.1` …).
 
 Sections 3 to 6 are `modules/mesh_watch.py`, checked once a minute. Alerts
 appear in the notification centre and every event in the logbook (category
-`connection`). Lost devices, rescue counts and known parents are held in memory
-and worked out afresh after a restart.
+`connection`).
+
+**After a start.** Nothing is heard while the hub is down, so silence counts only
+from when ZMM started listening: a battery device needs its whole limit (§3)
+again, a router its 25 hours, before a new alert. Alerts already open carry over,
+and clear if the device was heard since. No rescue runs in the first 30 minutes.
+Known parents and rescue counts are held in memory and start afresh.
 
 ## 3. A battery device that dropped off
 
