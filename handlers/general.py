@@ -10,7 +10,7 @@ import time
 from .base import ClusterHandler, register_handler
 from modules import device_decisions
 from modules.endpoint_kind import (
-    LIGHT, LOAD_CLUSTERS, classify_device_endpoint, primary_function,
+    LIGHT, LOAD_CLUSTERS, classify_device_endpoint, primary_function, primary_onoff_endpoint,
 )
 
 logger = logging.getLogger("handlers.general")
@@ -339,8 +339,8 @@ class OnOffHandler(ClusterHandler):
             f"on_{ep_id}": is_on
         }
 
-        # Update global state only if EP1 or global missing
-        if ep_id == 1 or "on" not in self.device.state:
+        # The bare keys are the primary endpoint's: gang 2 must not change them.
+        if ep_id == (primary_onoff_endpoint(self.device) or ep_id):
             updates["state"] = "ON" if is_on else "OFF"
             updates["on"] = is_on
 
@@ -540,33 +540,35 @@ class OnOffHandler(ClusterHandler):
 
         return configs
 
-    # OPTIMISTIC UPDATES ADDED HERE
-    async def turn_on(self):
+    # Each returns whether the device took the command, and shows it only then.
+    async def turn_on(self) -> bool:
         try:
             in_cluster = self.endpoint.in_clusters.get(0x0006)
             if not in_cluster:
                 logger.error(f"[{self.device.ieee}] No OnOff INPUT cluster!")
-                return
+                return False
 
             result = await in_cluster.on()
             logger.info(f"[{self.device.ieee}] ON result: {result}")
 
             if _check_success(result):
                 self._update_state(True)
+                return True
             else:
                 logger.error(f"[{self.device.ieee}] ON FAILED: {result}")
 
         except Exception as e:
             logger.error(f"[{self.device.ieee}] ON exception: {e}", exc_info=True)
+        return False
 
 
-    async def turn_off(self, transition_time: Optional[int] = None):
+    async def turn_off(self, transition_time: Optional[int] = None) -> bool:
         """Turn off, optionally with transition via LevelControl."""
         try:
             in_cluster = self.endpoint.in_clusters.get(0x0006)
             if not in_cluster:
                 logger.error(f"[{self.device.ieee}] No OnOff INPUT cluster!")
-                return
+                return False
 
             if transition_time is not None and 0x0008 in self.endpoint.in_clusters:
                 level_cluster = self.endpoint.in_clusters[0x0008]
@@ -578,19 +580,21 @@ class OnOffHandler(ClusterHandler):
 
             if _check_success(result):
                 self._update_state(False)
+                return True
             else:
                 logger.error(f"[{self.device.ieee}] OFF FAILED: {result}")
 
         except Exception as e:
             logger.error(f"[{self.device.ieee}] OFF exception: {e}", exc_info=True)
+        return False
 
 
-    async def toggle(self):
+    async def toggle(self) -> bool:
         try:
             in_cluster = self.endpoint.in_clusters.get(0x0006)
             if not in_cluster:
                 logger.error(f"[{self.device.ieee}] No OnOff INPUT cluster!")
-                return
+                return False
 
             result = await in_cluster.toggle()
             logger.info(f"[{self.device.ieee}] TOGGLE result: {result}")
@@ -599,11 +603,13 @@ class OnOffHandler(ClusterHandler):
                 key = f"on_{self.endpoint.endpoint_id}"
                 current = self.device.state.get(key, self.device.state.get("on", False))
                 self._update_state(not current)
+                return True
             else:
                 logger.error(f"[{self.device.ieee}] TOGGLE FAILED: {result}")
 
         except Exception as e:
             logger.error(f"[{self.device.ieee}] TOGGLE exception: {e}", exc_info=True)
+        return False
 
 
 # LEVEL CONTROL CLUSTER (0x0008)
@@ -625,7 +631,7 @@ class LevelControlHandler(ClusterHandler):
             f"brightness_{ep_id}": pct,
             f"level_{ep_id}": level
         }
-        if ep_id == 1:
+        if ep_id == (primary_onoff_endpoint(self.device) or 1):
             updates["brightness"] = pct
             updates["level"] = level
         self.device.update_state(updates, endpoint_id=ep_id)
@@ -633,19 +639,21 @@ class LevelControlHandler(ClusterHandler):
     def get_pollable_attributes(self) -> Dict[int, str]:
         return {self.ATTR_CURRENT_LEVEL: "brightness"}
 
-    async def set_level(self, level: int, transition_time: int = 10):
+    async def set_level(self, level: int, transition_time: int = 10) -> bool:
         try:
             result = await self.cluster.move_to_level(level, transition_time)
             if _check_success(result):
                 self._update_level(level)
+                return True
             else:
                 logger.error(f"[{self.device.ieee}] SET_LEVEL FAILED: {result}")
         except Exception as e:
             logger.error(f"[{self.device.ieee}] SET_LEVEL exception: {e}", exc_info=True)
+        return False
 
-    async def set_brightness_pct(self, percent: int, transition_time: int = 10):
+    async def set_brightness_pct(self, percent: int, transition_time: int = 10) -> bool:
         level = round((percent / 100) * 254)
-        await self.set_level(level, transition_time)
+        return await self.set_level(level, transition_time)
 
     def get_discovery_configs(self) -> List[Dict]:
         # OnOff handler detects LevelControl and adds brightness to light entity

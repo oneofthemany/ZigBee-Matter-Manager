@@ -146,7 +146,8 @@ class DeviceStateManagerMixin:
                 if len(self._attribute_sources[k]) > 1:
                     if k in self._preferred_endpoints:
                         if endpoint_id != self._preferred_endpoints[k]: continue
-                    if isinstance(v, (int, float)) and v == 0:
+                    # An OFF is not an outlier zero, though False == 0.
+                    if isinstance(v, (int, float)) and not isinstance(v, bool) and v == 0:
                         has_better = any(eid != endpoint_id for eid in self._attribute_sources[k])
                         if has_better:
                             duplicates_detected.append({"attribute": k, "value": v, "endpoint": endpoint_id, "reason": "outlier_zero"})

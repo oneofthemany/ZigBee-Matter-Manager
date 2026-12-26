@@ -70,6 +70,16 @@ def primary_function(in_clusters: Iterable[int]) -> Optional[EndpointKind]:
     return None
 
 
+def primary_onoff_endpoint(device) -> Optional[int]:
+    """The endpoint whose On/Off is the device's bare `on`/`state`: the lowest
+    that switches something of its own. None when the device has none."""
+    endpoints = getattr(getattr(device, "zigpy_dev", None), "endpoints", None) or {}
+    ids = [ep_id for ep_id, ep in endpoints.items() if ep_id
+           and ON_OFF in (getattr(ep, "in_clusters", None) or {})
+           and not primary_function(ep.in_clusters)]
+    return min(ids, default=None)
+
+
 def _as_int(v) -> Optional[int]:
     try:
         return int(v) if v is not None else None

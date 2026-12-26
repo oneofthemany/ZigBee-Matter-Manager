@@ -475,13 +475,21 @@ class DeviceLifecycleMixin:
             safe_mqtt_payload.pop(key, None)
 
         # Fix multi-endpoint state
+        mqtt_only = {}
         endpoint_state_keys = [k for k in safe_mqtt_payload.keys()
                                if k.startswith('state_') and k[6:].isdigit()]
         if endpoint_state_keys and endpoint_id is not None:
             endpoint_state_key = f"state_{endpoint_id}"
             if endpoint_state_key in safe_mqtt_payload:
-                safe_mqtt_payload['state'] = safe_mqtt_payload[endpoint_state_key]
-                safe_mqtt_payload['on'] = safe_mqtt_payload.get(f"on_{endpoint_id}", False)
+                mirrored = {'state': safe_mqtt_payload[endpoint_state_key]}
+                if f"on_{endpoint_id}" in safe_mqtt_payload:
+                    mirrored['on'] = safe_mqtt_payload[f"on_{endpoint_id}"]
+                from modules.endpoint_kind import primary_onoff_endpoint
+                if endpoint_id == (primary_onoff_endpoint(zha_device) or endpoint_id):
+                    safe_mqtt_payload.update(mirrored)
+                elif device_caps and device_caps.has_capability('light'):
+                    # HA's light entities of one device share the bare keys.
+                    mqtt_only = mirrored
 
         if 'state' in safe_mqtt_payload and isinstance(safe_mqtt_payload['state'], (int, float)):
             del safe_mqtt_payload['state']
@@ -512,7 +520,7 @@ class DeviceLifecycleMixin:
             safe_name = self.get_safe_name(ieee)
             mqtt_qos = qos
             asyncio.create_task(
-                self.mqtt.publish(safe_name, json.dumps(safe_mqtt_payload),
+                self.mqtt.publish(safe_name, json.dumps({**safe_mqtt_payload, **mqtt_only}),
                                   ieee=ieee, qos=mqtt_qos, retain=True)
             )
 
