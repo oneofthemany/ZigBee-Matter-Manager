@@ -48,3 +48,63 @@ hub. ZMM Manager lists and streams the rotations (`zigbee.log.1` …).
   claimed address, and the key goes back encrypted only with the public
   default link key most devices use, so allowing it always would hand the key
   to anything in range that claims a known address. ZMM keeps the default.
+
+Sections 3 to 6 are `modules/mesh_watch.py`, checked once a minute. Alerts
+appear in the notification centre and every event in the logbook (category
+`connection`). Lost devices, rescue counts and known parents are held in memory
+and worked out afresh after a restart.
+
+## 3. A battery device that dropped off
+
+A battery device is **lost** once it has been silent for three times the
+shortest interval it is known to keep (its reporting interval or its Poll
+Control check-in), and never sooner than 2 hours. With no known interval the
+limit is 6 hours. A device that has never been heard is unknown, not lost. The
+alert names its last-known parent and clears on the device's next frame, or when
+the device is removed from ZMM.
+
+## 4. A router that went away
+
+A router ZMM counts as unavailable raises one alert listing the devices last
+known to talk through it. It clears when the router is heard again.
+
+A device's parent comes from the routers' neighbour tables and from accepted
+joins and rejoins (§1). The newest word wins: a router goes on listing a child
+long after it moved, so an unchanged table row never overrides a later rejoin.
+
+## 5. Switched and weak parents
+
+Mark a router **On a switched supply** when a wall switch or socket bar can cut
+its power: in the device's Overview (Mesh card), or in the mesh view's **Mesh
+health** tab. The mark is `switched` in `data/device_settings.json`, keyed on
+the router's IEEE address, so renaming it changes nothing.
+
+A battery device is flagged, with advice, when its parent is marked switched or
+the link between them has an LQI below 60 (the worse direction, where both are
+known).
+
+| Request | Does |
+|---|---|
+| `GET /api/network/mesh-health` | lost devices, weak parents, routers with their children, the last 50 rescues, the open window |
+| `POST /api/network/mesh-health/switched` `{ieee, switched}` | sets or clears the mark; needs `system:write` |
+
+The device list carries each Zigbee device's part of this as `mesh`.
+
+## 6. The rescue window
+
+A lost device may have dropped its key or found no router with room. ZMM opens
+joining for 120 s on its last parent and the routers next to that parent, those
+of them that answer, or on the coordinator when none does. One window runs at a
+time, at most once per device in 30 minutes and 6 times in 24 hours.
+
+- **No stranger stays.** Any device ZMM did not know when the window opened is
+  sent away through the ban manager (`add_rule`), without going on the ban list.
+  Each router counts its own 120 s from when its request arrives, so strangers
+  are refused until 5 s after the last of them has closed.
+- **Your own pairing wins.** No rescue starts while you have joining open, and
+  opening or closing joining ends a rescue at once, so the device you are
+  pairing is not sent away.
+
+The start, the result (back or still lost) and every device sent away are
+logged. ZMM cannot choose which router a device joins through, and a device that
+has stopped trying still needs re-pairing by hand.

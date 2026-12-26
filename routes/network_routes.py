@@ -5,12 +5,32 @@ Extracted from main.py.
 import logging
 import time
 from fastapi import FastAPI
+from pydantic import BaseModel
 
 logger = logging.getLogger("routes.network")
 
 
+class SwitchedRequest(BaseModel):
+    ieee: str
+    switched: bool
+
+
 def register_network_routes(app: FastAPI, get_zigbee_service):
     """Register network information routes."""
+
+    @app.get("/api/network/mesh-health")
+    async def get_mesh_health():
+        """Lost devices, routers and their children, weak parents, rescues (mesh-health.md)."""
+        from modules import mesh_watch
+        watch = mesh_watch.get_watch()
+        if watch is None:
+            return {"success": False, "error": "Zigbee network is not yet started or initialized."}
+        return {"success": True, **watch.health()}
+
+    @app.post("/api/network/mesh-health/switched")
+    async def set_mesh_switched(req: SwitchedRequest):
+        """Mark a router as on a switched supply, or clear the mark."""
+        return get_zigbee_service().set_switched(req.ieee, req.switched)
 
     @app.get("/api/network/simple-mesh")
     async def get_mesh():

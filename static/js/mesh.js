@@ -7,6 +7,7 @@
 import { createChart } from './chart-utils.js';
 import { reapplySort } from './table-utils.js';
 import { escapeHtml, whileVisible } from './utils.js';
+import { initMeshHealthTab } from './mesh-health.js';
 
 const log = zmmLog('mesh');
 
@@ -117,6 +118,8 @@ export async function loadMeshTopology() {
             populateConnectionTable(data.connection_table || [], data.nodes || []);
             populatePacketStats(data.nodes || [], data.stats_summary || {});
 
+            initMeshHealthTab();
+
             // Setup Tab Event Listeners for Auto-Refresh
             const statsTabBtn = document.querySelector('button[data-bs-target="#meshPacketStats"]');
             const otherTabs = document.querySelectorAll('button[data-bs-target="#meshVisualisation"], button[data-bs-target="#meshConnectionTable"]');
@@ -198,6 +201,11 @@ function buildMeshUI() {
                         <i class="fas fa-chart-bar"></i> Packet Statistics
                     </button>
                 </li>
+                <li class="nav-item">
+                    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#meshHealth">
+                        <i class="fas fa-heart-pulse"></i> Mesh health
+                    </button>
+                </li>
             </ul>
 
             <!-- Tab content -->
@@ -253,6 +261,11 @@ function buildMeshUI() {
                             </table>
                         </div>
                     </div>
+                </div>
+
+                <!-- Mesh health Tab -->
+                <div class="tab-pane fade" id="meshHealth">
+                    <div class="p-3" id="meshHealthBody" style="max-height: 1000px; overflow-y: auto;"></div>
                 </div>
 
             </div>

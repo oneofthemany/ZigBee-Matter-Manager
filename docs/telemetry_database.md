@@ -366,6 +366,12 @@ then closes; later reads and writes are dropped instead of reopening the
 file. If a call is still running at the timeout the file is left open:
 closing under a running statement is worse than a WAL the guard replays.
 
+The telemetry, octopus and system_metrics files close off the event loop
+(`asyncio.to_thread`) and stay closed: a write that arrives later raises
+`telemetry database is closed`, which its caller logs, instead of reopening the
+file and leaving a WAL. `tests/devices/test_store_close.py` checks that all nine
+files close with no WAL and keep their rows through a SIGKILL.
+
 | File | Guarded | Why |
 |---|---|---|
 | `zigbee_cache`, `logbook`, `journeys`, `geocode`, `messages`, `fuel_prices` | yes | secondary indexes or keys |

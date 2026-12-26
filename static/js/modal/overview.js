@@ -8,6 +8,7 @@ import { CONFIG_DEFINITIONS } from './config.js';
 import { collectChanges, formIsBusy, isSleepy, shownValue, seedApplied, settleFields, storedQos,
          verdicts } from './form-guard.js';
 import { opLogHtml, renderOpReport } from './device-settings.js';
+import { meshCardHtml } from '../mesh-health.js';
 
 /** Re-render the Overview, but never over the settings form while it is in
  *  use: then only the readings column is refreshed. */
@@ -376,6 +377,7 @@ export function renderOverviewTab(device) {
             <div class="row">
                 <div class="col-md-5" data-ov-readings>
                     ${sensorHtml}
+                    ${meshCardHtml(device)}
                 </div>
                 <div class="col-md-7">
                     <div class="card h-100">
