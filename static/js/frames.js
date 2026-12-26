@@ -1346,8 +1346,13 @@ export async function frameCommand(ieee, command, value = null, endpoint = null)
     if (!window.sendCommand) return;
     const v = value === null ? null : (Array.isArray(value) || isNaN(value) ? value : Number(value));
 
-    const guess = applyOptimistic(ieee, command, v, endpoint);
-    const res = await window.sendCommand(ieee, command, v, endpoint);
+    // Resolved before the guess: the dashboard's sendCommand guesses again, and
+    // would flip a toggle back from what was just shown.
+    const on = command === 'toggle' ? isOn({ ieee }, endpoint || undefined) : undefined;
+    const cmd = on === undefined ? command : on ? 'off' : 'on';
+
+    const guess = applyOptimistic(ieee, cmd, v, endpoint);
+    const res = await window.sendCommand(ieee, cmd, v, endpoint);
     // A transport that reports nothing can't be second-guessed; leave the
     // optimistic value up and let the websocket correct it.
     if (res && res.success === false) guess.undo();
