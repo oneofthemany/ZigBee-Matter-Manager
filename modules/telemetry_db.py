@@ -34,6 +34,9 @@ SYSTEM_DB_PATH = "./data/system_metrics.duckdb"
 
 # Lazy import — duckdb is only needed when this module is used
 _db = None
+# Set by close(); the openers then refuse rather than reopen a file nothing
+# would close again, which would leave a WAL behind.
+_closed = False
 
 
 # Backend precedence: ZMM_TELEMETRY_BACKEND=python forces the Python fallback,
