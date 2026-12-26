@@ -7,6 +7,7 @@ import { state } from '../state.js';
 import { hasCluster } from './config.js';
 import { escapeHtml } from '../utils.js';
 import { renderScheduleSection, bindScheduleEvents } from './schedule.js';
+import { UNKNOWN, anyTrue, isClosed, isOnAt, meterReading, reading, show } from '../device-readings.js';
 
 const log = zmmLog('modal-control');
 
@@ -119,7 +120,7 @@ function getDisplayTemp(s, isAqara) {
  */
 function getEffectiveSystemMode(s, isAqara) {
     if (isAqara && s.aqara_system_mode) return s.aqara_system_mode;
-    return s.system_mode || 'off';
+    return s.system_mode ?? undefined;
 }
 
 // Which device state keys are considered valid "ambient room temperature"
@@ -554,6 +555,9 @@ function aqaraSetupBannerCopy(calState) {
             </div>`;
 }
 
+const onOffText = on => (on === undefined ? UNKNOWN : on ? 'ON' : 'OFF');
+const toneOf = badge => ({ 'bg-success': 'text-success', 'bg-danger': 'text-danger' }[badge] || 'text-secondary');
+
 export function renderControlTab(device) {
     const s = device.state || {};
     let html = '<div class="row g-3">';
@@ -714,8 +718,8 @@ export function renderControlTab(device) {
     const hasCover = hasCluster(device, 0x0102);
     if (hasCover) {
         controlsFound = true;
-        const position = s.position !== undefined ? s.position : 50;
-        const isClosed = s.is_closed;
+        const position = s.position ?? undefined;
+        const coverClosed = s.is_closed;
         const posLabelId = `pos-label-${device.ieee}`;
 
         html += `
@@ -723,7 +727,7 @@ export function renderControlTab(device) {
             <div class="card">
                 <div class="card-header bg-light d-flex justify-content-between align-items-center">
                     <strong><i class="fas fa-blinds"></i> Window Covering</strong>
-                    ${isClosed !== undefined ? (isClosed ? '<span class="badge bg-secondary">Closed</span>' : '<span class="badge bg-success">Open</span>') : ''}
+                    ${coverClosed !== undefined ? (coverClosed ? '<span class="badge bg-secondary">Closed</span>' : '<span class="badge bg-success">Open</span>') : ''}
                 </div>
                 <div class="card-body">
                     <div class="row g-3">
@@ -736,8 +740,8 @@ export function renderControlTab(device) {
                             </div>
                         </div>
                         <div class="col-12">
-                            <label id="${posLabelId}" class="form-label small text-muted">Position: ${position}%</label>
-                            <input type="range" class="form-range" min="0" max="100" value="${position}"
+                            <label id="${posLabelId}" class="form-label small text-muted">Position: ${show(position, '%')}</label>
+                            <input type="range" class="form-range" min="0" max="100" value="${position ?? 50}"
                                    oninput="window.onPositionInput(this.value, '${posLabelId}')"
                                    onchange="window.sendPositionCommand('${device.ieee}', this.value, '${posLabelId}')">
                             <div class="d-flex justify-content-between small text-muted">
@@ -802,8 +806,8 @@ export function renderControlTab(device) {
         const _displayTemp = getDisplayTemp(s, _isAqara);
         const currentTemp = _displayTemp !== null ? Number(_displayTemp).toFixed(2) : '--';
 
-        const rawTarget = s.occupied_heating_setpoint || s.heating_setpoint || 20;
-        const targetTemp = Number(rawTarget).toFixed(1);
+        const rawTarget = s.occupied_heating_setpoint || s.heating_setpoint;
+        const targetTemp = rawTarget ? Number(rawTarget).toFixed(1) : '';
         const systemMode = getEffectiveSystemMode(s, _isAqara);
         const runningState = s.running_state || 0;
         const piDemand = s.heating_demand || s.pi_heating_demand || 0;
@@ -818,7 +822,9 @@ export function renderControlTab(device) {
                        || s.hvac_action === 'heating';
 
         let thermostatBadge;
-        if (_isAqara) {
+        if (systemMode === undefined && !isHeating) {
+            thermostatBadge = `<span class="badge bg-secondary">${UNKNOWN}</span>`;
+        } else if (_isAqara) {
             // Aqara TRV: badge is driven purely by aqara_system_mode.
             // "heat" → valve open (show Heat); "off" → valve closed (show Off).
             // No Standby state exists on these devices.
@@ -873,7 +879,7 @@ export function renderControlTab(device) {
                             <div class="col-md-6">
                                 <div class="text-center p-3 bg-primary bg-opacity-10 rounded">
                                     <small class="text-muted d-block mb-1">Target</small>
-                                    <h2 class="mb-0 text-primary" data-thermostat-setpoint="${device.ieee}">${targetTemp}°C</h2>
+                                    <h2 class="mb-0 text-primary" data-thermostat-setpoint="${device.ieee}">${show(targetTemp || undefined, '°C')}</h2>
                                 </div>
                             </div>
                             <div class="col-12">
@@ -890,6 +896,7 @@ export function renderControlTab(device) {
                                 <label class="form-label fw-bold"><i class="fas fa-cog"></i> Mode</label>
                                 <select id="hvac-mode-${device.ieee}" class="form-select" ${dis}
                                         onchange="window.setHvacMode('${device.ieee}', this.value)">
+                                    ${systemMode === undefined ? `<option value="" disabled selected>${UNKNOWN}</option>` : ''}
                                     <option value="off" ${String(systemMode).toLowerCase() === 'off' ? 'selected' : ''}>Off</option>
                                     <option value="heat" ${String(systemMode).toLowerCase() === 'heat' ? 'selected' : ''}>Heat</option>
                                     <option value="auto" ${String(systemMode).toLowerCase() === 'auto' ? 'selected' : ''}>Auto</option>
@@ -962,13 +969,14 @@ export function renderControlTab(device) {
                                 <div class="col-md-6">
                                     <div class="text-center p-3 bg-primary bg-opacity-10 rounded">
                                         <small class="text-muted d-block mb-1">Target</small>
-                                        <h2 class="mb-0 text-primary" data-thermostat-setpoint="${device.ieee}">${targetTemp}°C</h2>
+                                        <h2 class="mb-0 text-primary" data-thermostat-setpoint="${device.ieee}">${show(targetTemp || undefined, '°C')}</h2>
                                     </div>
                                 </div>
                                 <div class="col-12">
                                     <label class="form-label fw-bold"><i class="fas fa-cog"></i> Mode</label>
                                     <select id="hvac-mode-${device.ieee}" class="form-select" ${dis}
                                             onchange="window.setHvacMode('${device.ieee}', this.value)">
+                                        ${systemMode === undefined ? `<option value="" disabled selected>${UNKNOWN}</option>` : ''}
                                         <option value="off" ${String(systemMode).toLowerCase() === 'off' ? 'selected' : ''}>Off</option>
                                         <option value="heat" ${String(systemMode).toLowerCase() === 'heat' ? 'selected' : ''}>Heat</option>
                                         <option value="auto" ${String(systemMode).toLowerCase() === 'auto' ? 'selected' : ''}>Auto</option>
@@ -1151,10 +1159,10 @@ export function renderControlTab(device) {
 
             if (hasOnOff || hasLevel || hasColor) {
                 controlsFound = true;
-                let isOn = s[`on_${epId}`] !== undefined ? s[`on_${epId}`] : (epId === 1 ? s.on : false);
-                let brightness = s[`brightness_${epId}`] !== undefined ? s[`brightness_${epId}`] : (epId === 1 ? s.brightness : 0);
-                let colorTemp = s[`color_temp_${epId}`] || (epId === 1 ? s.color_temp : 370);
-                let kelvin = colorTemp ? Math.round(1000000 / colorTemp) : 2700;
+                const isOn = isOnAt(device, epId);
+                const brightness = reading(device, 'brightness', epId);
+                const mireds = reading(device, 'color_temp', epId);
+                const kelvin = mireds ? Math.round(1000000 / mireds) : undefined;
 
                 // Unique IDs for this endpoint's controls
                 const briLabelId = `bri-label-${device.ieee}-${epId}`;
@@ -1169,7 +1177,7 @@ export function renderControlTab(device) {
                     <div class="card h-100">
                         <div class="card-header d-flex justify-content-between align-items-center">
                             <strong>${icon} ${label} (EP${epId})</strong>
-                            <span data-ep-badge="${epId}" class="${isOn ? 'badge bg-success' : 'badge bg-secondary'}">${isOn ? 'ON' : 'OFF'}</span>
+                            <span data-ep-badge="${epId}" class="${isOn ? 'badge bg-success' : 'badge bg-secondary'}">${onOffText(isOn)}</span>
                         </div>
                         <div class="card-body">`;
 
@@ -1188,16 +1196,16 @@ export function renderControlTab(device) {
                 if (hasLevel) {
                     html += `
                         <div class="mb-3">
-                            <label id="${briLabelId}" class="form-label small text-muted">Brightness: ${brightness}%</label>
-                            <input type="range" class="form-range" min="0" max="100" value="${brightness}"
+                            <label id="${briLabelId}" class="form-label small text-muted">Brightness: ${show(brightness, '%')}</label>
+                            <input type="range" class="form-range" min="0" max="100" value="${brightness ?? 0}"
                                    oninput="window.onBrightnessInput(this.value, '${briLabelId}')"
                                    onchange="window.sendBrightnessCommand('${device.ieee}', this.value, ${epId}, '${briLabelId}')">
                         </div>`;
                 }
 
                 if (hasColor) {
-                    const hue = s.hue || s.color_hue || 0;
-                    const sat = s.saturation || s.color_saturation || 254;
+                    const hue = s.hue ?? s.color_hue ?? 0;
+                    const sat = s.saturation ?? s.color_saturation ?? 254;
                     const colorMode = s.color_mode || 'color_temp';
                     const cssHue = Math.round((hue / 254) * 360);
                     const cssSat = Math.round((sat / 254) * 100);
@@ -1215,8 +1223,8 @@ export function renderControlTab(device) {
                             </div>
                         </div>
                         <div id="colorTempPanel_${epId}" class="mb-3" style="${colorMode !== 'color_temp' ? 'display:none' : ''}">
-                            <label id="${ctLabelId}" class="form-label small text-muted">Color Temp: ${kelvin}K</label>
-                            <input type="range" class="form-range" min="2000" max="6500" value="${kelvin}"
+                            <label id="${ctLabelId}" class="form-label small text-muted">Color Temp: ${show(kelvin, 'K')}</label>
+                            <input type="range" class="form-range" min="2000" max="6500" value="${kelvin ?? 2700}"
                                    style="background: linear-gradient(to right, #ffae00, #ffead1, #fff, #d1eaff, #99ccff);"
                                    oninput="window.onColorTempInput(this.value, '${ctLabelId}')"
                                    onchange="window.sendColorTempCommand('${device.ieee}', this.value, ${epId}, '${ctLabelId}')">
@@ -1241,15 +1249,13 @@ export function renderControlTab(device) {
                     html += `<div class="mt-3 pt-3 border-top">`;
 
                     if (hasElectrical) {
-                        const power   = s[`power_${epId}`] ?? 0;
-                        const voltage = s[`voltage_${epId}`] ?? 0;
-                        const current = s[`current_${epId}`] ?? 0;
+                        const meter = (key, unit) => show(meterReading(device, key, epId), unit);
                         html += `
                         <div class="small text-muted mb-2"><i class="fas fa-bolt"></i> Power Monitoring</div>
                         <div class="d-flex justify-content-between">
-                            <span>Power: <strong>${power} W</strong></span>
-                            <span>Voltage: <strong>${voltage} V</strong></span>
-                            <span>Current: <strong>${current} A</strong></span>
+                            <span>Power: <strong>${meter('power', ' W')}</strong></span>
+                            <span>Voltage: <strong>${meter('voltage', ' V')}</strong></span>
+                            <span>Current: <strong>${meter('current', ' A')}</strong></span>
                         </div>`;
                     }
 
@@ -1346,12 +1352,10 @@ export function renderControlTab(device) {
 
     if (isContactSensor) {
         controlsFound = true;
-        const contact = s.contact;
-        const isOpen = s.is_open;
-        const isClosed = contact === true || isOpen === false;
-        const statusText = isClosed ? 'CLOSED' : 'OPEN';
-        const statusClass = isClosed ? 'bg-success' : 'bg-danger';
-        const icon = isClosed ? 'fa-door-closed' : 'fa-door-open';
+        const closed = isClosed(device);
+        const statusText = closed === undefined ? UNKNOWN : closed ? 'CLOSED' : 'OPEN';
+        const statusClass = closed === undefined ? 'bg-secondary' : closed ? 'bg-success' : 'bg-danger';
+        const icon = closed === false ? 'fa-door-open' : 'fa-door-closed';
 
         html += `
             <div class="col-12">
@@ -1361,7 +1365,7 @@ export function renderControlTab(device) {
                         <span class="badge ${statusClass}">${statusText}</span>
                     </div>
                     <div class="card-body text-center">
-                        <i class="fas ${icon} fa-3x mb-2 ${isClosed ? 'text-success' : 'text-danger'}"></i>
+                        <i class="fas ${icon} fa-3x mb-2 ${toneOf(statusClass)}"></i>
                         <p class="mb-0 fw-bold">${statusText}</p>
                     </div>
                 </div>
@@ -1395,9 +1399,9 @@ export function renderControlTab(device) {
         });
     } else if (isMotionSensor && !isContactSensor) {
         controlsFound = true;
-        const occupied = s.occupancy === true || s.motion === true || s.presence === true;
-        const statusText = occupied ? 'MOTION' : 'CLEAR';
-        const statusClass = occupied ? 'bg-danger' : 'bg-success';
+        const occupied = anyTrue(device, ['occupancy', 'motion', 'presence']);
+        const statusText = occupied === undefined ? UNKNOWN : occupied ? 'MOTION' : 'CLEAR';
+        const statusClass = occupied === undefined ? 'bg-secondary' : occupied ? 'bg-danger' : 'bg-success';
         const icon = occupied ? 'fa-running' : 'fa-shield-alt';
 
         html += `
@@ -1408,7 +1412,7 @@ export function renderControlTab(device) {
                         <span class="badge ${statusClass}">${statusText}</span>
                     </div>
                     <div class="card-body text-center">
-                        <i class="fas ${icon} fa-3x mb-2 ${occupied ? 'text-danger' : 'text-success'}"></i>
+                        <i class="fas ${icon} fa-3x mb-2 ${toneOf(statusClass)}"></i>
                         <p class="mb-0 fw-bold">${statusText}</p>
                     </div>
                 </div>
@@ -1417,11 +1421,11 @@ export function renderControlTab(device) {
 
     if (isIASZone && !isContactSensor && !isMotionSensor) {
         controlsFound = true;
-        const zoneStatus = s.zone_status || 0;
-        const alarm = s.alarm || s.water_leak || s.smoke || s.vibration || (zoneStatus & 1);
-        const statusText = alarm ? 'ALARM' : 'OK';
-        const statusClass = alarm ? 'bg-danger' : 'bg-success';
-        const icon = alarm ? 'fa-exclamation-triangle' : 'fa-check-circle';
+        const flagged = anyTrue(device, ['alarm', 'water_leak', 'smoke', 'vibration']);
+        const alarm = flagged || (typeof s.zone_status === 'number' ? !!(s.zone_status & 1) : flagged);
+        const statusText = alarm === undefined ? UNKNOWN : alarm ? 'ALARM' : 'OK';
+        const statusClass = alarm === undefined ? 'bg-secondary' : alarm ? 'bg-danger' : 'bg-success';
+        const icon = alarm === undefined ? 'fa-question-circle' : alarm ? 'fa-exclamation-triangle' : 'fa-check-circle';
 
         html += `
             <div class="col-12">
@@ -1431,7 +1435,7 @@ export function renderControlTab(device) {
                         <span class="badge ${statusClass}">${statusText}</span>
                     </div>
                     <div class="card-body text-center">
-                        <i class="fas ${icon} fa-3x mb-2 ${alarm ? 'text-danger' : 'text-success'}"></i>
+                        <i class="fas ${icon} fa-3x mb-2 ${toneOf(statusClass)}"></i>
                         <p class="mb-0 fw-bold">${statusText}</p>
                     </div>
                 </div>

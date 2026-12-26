@@ -11,6 +11,7 @@ import { openDeviceModal } from './device-modal.js';
 import { reapplySort, sortTableByCol } from './table-utils.js';
 import { dismissKnownDevices } from './join-progress.js';
 import { confirmDialog } from './dialogs.js';
+import { noteReported } from './device-readings.js';
 
 
 const log = zmmLog('devices');
@@ -53,14 +54,13 @@ export async function initDeviceSortPref(fetchFn = fetch) {
  *
  * Every device, not just the ones a filter lets through: the cache is the state
  * source for Frames, the modal and the notification rules, none of which care
- * what the table is currently filtered to. Existing state is merged under the
- * new payload so transient keys the API doesn't carry survive a refresh.
+ * what the table is currently filtered to. The payload replaces what was known:
+ * a key the hub has dropped must not outlive it here.
  */
 export function cacheDevices(devices) {
     for (const d of devices) {
-        const known = state.deviceCache[d.ieee];
-        if (known) d.state = { ...known.state, ...d.state };
         state.deviceCache[d.ieee] = d;
+        noteReported(d.ieee, d.state);
     }
 }
 
@@ -459,6 +459,7 @@ export function handleDeviceUpdate(payload) {
     if (devIndex !== -1) {
         // 2. Update the device state in memory
         mergeUpdate(state.devices[devIndex], payload.data);
+        noteReported(payload.ieee, payload.data);
         if (_devicesInFlight) _arrivedInFlight.push(payload);
 
         // Update the cache as well

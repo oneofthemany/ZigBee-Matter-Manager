@@ -17,6 +17,8 @@ import {
     frameToggleChamber, frameToggleKind, frameToggleDevice, frameMoveDevice,
     frameAddTab, frameRenameTab, frameRemoveTab, frameMoveTab, frameToggleTabGroup,
 } from './frames.js';
+import { dropSocket, socketLiveness, watchLiveness } from './ws-liveness.js';
+import { noteReported } from './device-readings.js';
 
 // frames.js renders inline onclick= handlers, so its callbacks must be globals
 // here exactly as main.js does for the dashboard.
@@ -28,8 +30,6 @@ Object.assign(window, {
     frameToggleChamber, frameToggleKind, frameToggleDevice, frameMoveDevice,
     frameAddTab, frameRenameTab, frameRemoveTab, frameMoveTab, frameToggleTabGroup,
 });
-
-import { dropSocket, socketLiveness, watchLiveness } from './ws-liveness.js';
 
 const log = zmmLog('frames-page');
 
@@ -49,6 +49,7 @@ const LAST_DEVICES_KEY = 'zmm.frames.lastDevices';
 function adoptDevices(devices) {
     state.devices = devices;
     state.deviceCache = Object.fromEntries(devices.map(d => [d.ieee, d]));
+    for (const d of devices) noteReported(d.ieee, d.state);
 }
 
 async function loadDevices() {
@@ -112,13 +113,6 @@ function setConnected(ok) {
     el.title = ok ? 'Live' : 'Reconnecting…';
 }
 
-/**
- * A websocket that only cares about device state.
- *
- * The server sends { type, payload } — see routes/websocket_routes.py. Every
- * message type other than device_updated is ignored here on purpose; this page
- * has no logs, no packet flow, no pairing UI.
- */
 const liveness = socketLiveness(
     () => { if (socket?.readyState === WebSocket.OPEN) socket.send('{"type":"ping"}'); },
     () => {
@@ -128,6 +122,13 @@ const liveness = socketLiveness(
         initWS();
     });
 
+/**
+ * A websocket that only cares about device state.
+ *
+ * The server sends { type, payload } — see routes/websocket_routes.py. Every
+ * message type other than device_updated is ignored here on purpose; this page
+ * has no logs, no packet flow, no pairing UI.
+ */
 function initWS() {
     liveness.connecting();
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -152,12 +153,12 @@ function initWS() {
             const dev = state.deviceCache[ieee];
             if (!dev) return;
             dev.state = { ...dev.state, ...data };
+            noteReported(ieee, data);
             if (data.available !== undefined) dev.available = data.available;
             if (data.last_seen) dev.last_seen_ts = data.last_seen;
             framesHandleDeviceUpdate(ieee);
         } else if (msg.type === 'device_list' && Array.isArray(msg.data)) {
-            state.devices = msg.data;
-            state.deviceCache = Object.fromEntries(msg.data.map(d => [d.ieee, d]));
+            adoptDevices(msg.data);
             loadFrame();
         }
     };

@@ -243,7 +243,9 @@
                 if (stateKey !== undefined) {
                     isOn = String(stateKey).toUpperCase() === 'ON';
                 } else {
-                    return; // No state data for this EP
+                    html += '<span class="zbm-onoff-badge off" title="' + (multiEp ? 'EP' + epId + ' ' : '') + 'Not reported yet">' +
+                            (multiEp ? 'EP' + epId + ' ' : '') + '—</span> ';
+                    return;
                 }
             }
 
@@ -362,11 +364,12 @@
                 // Contact sensor status
                 var capList = device.capability_list || [];
                 if (capList.indexOf('contact_sensor') !== -1) {
-                    var isClosed = s.contact === true || s.is_open === false;
-                    var contactLabel = isClosed ? 'CLOSED' : 'OPEN';
-                    var contactClass = isClosed ? 'zbm-contact-closed' : 'zbm-contact-open';
+                    var contactKnown = typeof s.contact === 'boolean' || typeof s.is_open === 'boolean';
+                    var isClosed = typeof s.contact === 'boolean' ? s.contact : s.is_open === false;
+                    var contactLabel = !contactKnown ? '—' : isClosed ? 'CLOSED' : 'OPEN';
+                    var contactClass = !contactKnown ? 'text-muted' : isClosed ? 'zbm-contact-closed' : 'zbm-contact-open';
                     extras += ' <span class="' + contactClass + '" title="Contact: ' + contactLabel + '">' +
-                              '<i class="fas ' + (isClosed ? 'fa-door-closed' : 'fa-door-open') + '"></i> ' +
+                              '<i class="fas ' + (isClosed || !contactKnown ? 'fa-door-closed' : 'fa-door-open') + '"></i> ' +
                               contactLabel + '</span>';
                 }
 
@@ -385,8 +388,9 @@
                     });
                 } else if (capList.indexOf('motion_sensor') !== -1 || capList.indexOf('occupancy_sensing') !== -1) {
                     var motion = s.occupancy === true || s.motion === true || s.presence === true;
-                    var motionLabel = motion ? 'MOTION' : 'CLEAR';
-                    var motionClass = motion ? 'zbm-motion-active' : 'zbm-motion-clear';
+                    var motionKnown = [s.occupancy, s.motion, s.presence].some(function (v) { return v !== undefined && v !== null; });
+                    var motionLabel = !motionKnown ? '—' : motion ? 'MOTION' : 'CLEAR';
+                    var motionClass = !motionKnown ? 'text-muted' : motion ? 'zbm-motion-active' : 'zbm-motion-clear';
                     extras += ' <span class="' + motionClass + '" title="Motion: ' + motionLabel + '">' +
                               '<i class="fas ' + (motion ? 'fa-running' : 'fa-shield-alt') + '"></i> ' +
                               motionLabel + '</span>';

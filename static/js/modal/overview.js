@@ -9,6 +9,7 @@ import { collectChanges, formIsBusy, isSleepy, shownValue, seedApplied, settleFi
          verdicts } from './form-guard.js';
 import { opLogHtml, renderOpReport } from './device-settings.js';
 import { meshCardHtml } from '../mesh-health.js';
+import { isOnAt } from '../device-readings.js';
 
 /** Re-render the Overview, but never over the settings form while it is in
  *  use: then only the readings column is refreshed. */
@@ -256,8 +257,8 @@ export function renderOverviewTab(device) {
             const text = isSuccess ? 'ON' : 'OFF';
             statusBadges += `<span class="badge ${color} me-1" title="Endpoint ${ep}">EP${ep}: ${text}</span>`;
         });
-    } else if (s.state !== undefined || s.on !== undefined) {
-        const isSuccess = s.on === true || s.state === 'ON';
+    } else if (isOnAt(device) !== undefined) {
+        const isSuccess = isOnAt(device);
         const color = isSuccess ? 'bg-success' : 'bg-secondary';
         const text = isSuccess ? 'ON' : 'OFF';
         statusBadges = `<span class="badge ${color} me-1">${text}</span>`;
