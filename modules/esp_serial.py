@@ -38,6 +38,7 @@ CAPTURE_MAX = 8 * 1024 * 1024
 MAX_IMAGE = 16 * 1024 * 1024
 BAUD = "921600"
 IMAGE_MAGIC = 0xE9            # factory and full-flash images start with the bootloader header
+BACKUP_SIZES = {n * 1024 * 1024 for n in (1, 2, 4, 8, 16)}  # a full backup is the whole flash chip
 SAFE_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 
@@ -63,6 +64,12 @@ class ImprovError(Exception):
     pass
 
 
+def _need_ack(acknowledge_restart: Any) -> None:
+    if acknowledge_restart is not True:
+        raise ValueError("This restarts the speaker. Confirm it (acknowledge_restart); quick "
+                         f"restarts count toward ESPHome safe mode ({SAFE_MODE_ATTEMPTS} by default).")
+
+
 def _iso(ts: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
 
@@ -72,6 +79,29 @@ def _write_json(path: Path, data: Any) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=2))
     os.replace(tmp, path)
+
+
+def norm_mac(text: Any) -> Optional[str]:
+    """AA:BB:CC:DD:EE:FF from any spelling of a MAC, or None."""
+    hexes = re.sub(r"[^0-9A-Fa-f]", "", str(text or ""))
+    if len(hexes) != 12 or len(re.sub(r"[0-9A-Fa-f:.\-\s]", "", str(text or ""))):
+        return None
+    return ":".join(hexes[i:i + 2] for i in range(0, 12, 2)).upper()
+
+
+def esphome_names() -> Dict[str, str]:
+    """The names users gave speakers added under ESPHome, by MAC — ZMM's only name for them."""
+    try:
+        from modules.esphome import get_esphome_hub
+    except ImportError:
+        return {}
+    hub = get_esphome_hub()
+    out: Dict[str, str] = {}
+    for dev in (hub.devices.values() if hub else ()):
+        mac = norm_mac(dev.cfg.get("mac"))
+        if mac and (dev.friendly_name or "").strip():
+            out[mac] = dev.friendly_name.strip()
+    return out
 
 
 def _sha256(path: Path) -> str:
@@ -311,8 +341,10 @@ def rpc_strings(data: bytes) -> List[str]:
 
 class EspSerialManager:
     def __init__(self, coordinator_port: Callable[[], Optional[str]], *, sysfs: str = "/sys/class/tty",
-                 dev_root: str = "/dev", runner: Runner = run_esptool, root: Optional[Path] = None) -> None:
+                 dev_root: str = "/dev", runner: Runner = run_esptool, root: Optional[Path] = None,
+                 names: Callable[[], Dict[str, str]] = esphome_names) -> None:
         self._coordinator = coordinator_port
+        self._names = names
         self.sysfs, self.dev_root, self.runner = sysfs, dev_root, runner
         self.root = root or data_dir()
         self.ledger = RestartLedger(self.root / "restarts.json")
@@ -328,13 +360,17 @@ class EspSerialManager:
         coordinator = self._coordinator()
         coordinator = os.path.realpath(coordinator) if coordinator else None
         shown, hidden = [], 0
+        names = self._names()
         for p in scan_ports(self.sysfs):
             path = os.path.join(self.dev_root, p["name"])
             if p["vendor_id"] != ESPRESSIF_VID or os.path.realpath(path) == coordinator:
                 hidden += 1
                 continue
             key = f"usb:{p['serial']}" if p["serial"] else f"port:{path}"
-            shown.append({**p, "path": path, "key": key, "cooldown_s": self.ledger.remaining(key),
+            mac = norm_mac(p["serial"])         # Espressif USB-Serial/JTAG reports the MAC as its serial
+            shown.append({**p, "path": path, "key": key, "mac": mac, "speaker_name": names.get(mac or ""),
+                          "confirm": self.confirm_text(mac, names, p["serial"] or p["name"]),
+                          "cooldown_s": self.ledger.remaining(key),
                           "busy": self._lock(p["name"]).locked(),
                           "logging": bool(self._logs.get(p["name"]) and self._logs[p["name"]].running)})
         return {"ports": shown, "hidden": hidden}
@@ -437,9 +473,7 @@ class EspSerialManager:
     def precheck(self, name: str, acknowledge_restart: Any, override_cooldown: bool) -> Dict[str, Any]:
         """Refuse before a job starts: the caller hears why at once."""
         p = self.port(name)
-        if acknowledge_restart is not True:
-            raise ValueError("This restarts the speaker. Confirm it (acknowledge_restart); quick "
-                             f"restarts count toward ESPHome safe mode ({SAFE_MODE_ATTEMPTS} by default).")
+        _need_ack(acknowledge_restart)
         if self._lock(name).locked():
             raise BusyError(f"{name} is busy with another operation")
         left = self.ledger.remaining(p["key"])
@@ -587,18 +621,30 @@ class EspSerialManager:
         return path, meta
 
     @staticmethod
-    def confirm_code(port: Dict[str, Any]) -> str:
-        """What the user types to flash: the end of the USB serial, which on these chips is the MAC."""
-        return (re.sub(r"[^0-9A-Za-z]", "", port.get("serial") or "")[-6:] or port["name"]).upper()
+    def confirm_text(mac: Optional[str], names: Dict[str, str], fallback: str) -> str:
+        """What the user types to flash: the speaker's name in ZMM, else the last six of its MAC."""
+        if mac and names.get(mac):
+            return names[mac]
+        return re.sub(r"[^0-9A-Za-z]", "", mac or fallback or "")[-6:].upper()
+
+    def confirm_code(self, port: Dict[str, Any]) -> str:
+        return self.confirm_text(norm_mac(port.get("serial")), self._names(), port.get("serial") or port["name"])
+
+    @staticmethod
+    def _confirm_check(expected: str, typed: str) -> None:
+        if " ".join((typed or "").split()).casefold() != " ".join(expected.split()).casefold():
+            raise ValueError(f"Type {expected} to confirm which speaker to flash")
+
+    def _needs_backup(self, key: str) -> None:
+        if not any(b.get("port_key") == key for b in self._metas("backups")):
+            raise ValueError("Back up this speaker first: flashing replaces what is on it.")
 
     def flash_precheck(self, name: str, ref: str, confirm: str, acknowledge_restart: Any,
                        override_cooldown: bool) -> Dict[str, Any]:
         p = self.precheck(name, acknowledge_restart, override_cooldown)
         self.source(ref)
-        if not any(b.get("port_key") == p["key"] for b in self._metas("backups")):
-            raise ValueError("Back up this speaker first: flashing replaces what is on it.")
-        if (confirm or "").strip().upper() != self.confirm_code(p):
-            raise ValueError(f"Type {self.confirm_code(p)} to confirm which speaker to flash")
+        self._needs_backup(p["key"])
+        self._confirm_check(self.confirm_code(p), confirm)
         return p
 
     async def flash(self, name: str, ref: str, override: bool = False) -> Dict[str, Any]:
@@ -616,6 +662,83 @@ class EspSerialManager:
         async with self._exclusive(name):
             value, restart = await self._session(name, override, steps)
         return {**value, "source": ref, "restart": restart}
+
+    # Browser path: a speaker on the browser's PC, known by its chip MAC (docs/esp-serial.md)
+
+    @staticmethod
+    def _browser_key(mac: Any) -> Tuple[str, str]:
+        m = norm_mac(mac)
+        if not m:
+            raise ValueError("A speaker's MAC is six hex pairs, such as A0:85:E3:E8:8A:58")
+        return m, f"usb:{m}"                    # the hub path's key: there the USB serial is this MAC
+
+    def browser_speaker(self, mac: Any) -> Dict[str, Any]:
+        m, key = self._browser_key(mac)
+        names = self._names()
+        return {"mac": m, "key": key, "speaker_name": names.get(m), "confirm": self.confirm_text(m, names, ""),
+                "cooldown_s": self.ledger.remaining(key),
+                "backups": sum(1 for b in self._metas("backups") if b.get("port_key") == key)}
+
+    def browser_admit(self, mac: Any, acknowledge_restart: Any, override_cooldown: bool,
+                      connected: bool = False) -> Dict[str, Any]:
+        """
+        Record a restart the browser is about to cause. connected: the browser
+        only learnt the MAC by connecting, which already stopped the firmware, so
+        the restart is recorded regardless and the answer says if it broke the cooldown.
+        """
+        m, key = self._browser_key(mac)
+        _need_ack(acknowledge_restart)
+        left = self.ledger.remaining(key)
+        previous = self.ledger.admit(key, bool(override_cooldown) or connected)
+        return {"mac": m, "previous_restart_at": previous, "cooldown_s": COOLDOWN_S,
+                "cooldown_overridden": bool(override_cooldown),
+                "cooldown_violated_s": 0 if override_cooldown else left}
+
+    def browser_boot(self, mac: Any, text: Any) -> Dict[str, Any]:
+        """The boot the browser heard after its reset, read as the hub path reads its own."""
+        m, key = self._browser_key(mac)
+        text = str(text or "")[:CAPTURE_MAX]
+        boot = parse_boot(text)
+        self.ledger.record_boot(key, boot["boot_attempts"])
+        return {**boot, "boot_log_bytes": len(text), "safe_mode_default_attempts": SAFE_MODE_ATTEMPTS}
+
+    def save_browser_backup(self, data: bytes, mac: Any, chip: Any, sha256: Any) -> Dict[str, Any]:
+        """Blocking: the caller runs it off the event loop."""
+        m, key = self._browser_key(mac)
+        if len(data) not in BACKUP_SIZES:
+            raise ValueError("A full backup is the whole flash: 1, 2, 4, 8 or 16 MB")
+        sha = hashlib.sha256(data).hexdigest()
+        if sha != str(sha256 or "").strip().lower():
+            raise ValueError("The backup arrived damaged: its SHA-256 does not match what the browser read")
+        folder = self.root / "backups"
+        folder.mkdir(parents=True, exist_ok=True)
+        bid = f"{time.strftime('%Y%m%d-%H%M%S')}-{m.replace(':', '')}"
+        if (folder / f"{bid}.json").exists():
+            bid += f"-{uuid.uuid4().hex[:4]}"
+        partial = folder / f".partial-{uuid.uuid4().hex}.bin"
+        try:
+            partial.write_bytes(data)
+            os.replace(partial, folder / f"{bid}.bin")
+        finally:
+            partial.unlink(missing_ok=True)
+        meta = {"id": bid, "kind": "backup", "port_key": key, "mac": m, "chip": str(chip or "")[:40],
+                "bytes": len(data), "sha256": sha, "created_at": _iso(time.time()), "source": "browser"}
+        _write_json(folder / f"{bid}.json", meta)
+        return meta
+
+    def browser_flash(self, mac: Any, ref: str, confirm: str, acknowledge_restart: Any,
+                      override_cooldown: bool) -> Dict[str, Any]:
+        """The hub's flash rules, checked in full and the restart recorded before the browser resets."""
+        m, key = self._browser_key(mac)
+        _need_ack(acknowledge_restart)
+        left = self.ledger.remaining(key)
+        if left and not override_cooldown:
+            raise CooldownError(left, None)
+        _, meta = self.source(ref)
+        self._needs_backup(key)
+        self._confirm_check(self.confirm_text(m, self._names(), ""), confirm)
+        admitted = self.browser_admit(m, True, override_cooldown)
+        return {**admitted, "source": {"ref": ref, "bytes": meta["bytes"], "sha256": meta["sha256"]}}
 
     # Jobs
 

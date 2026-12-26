@@ -704,7 +704,8 @@ class ZigbeeService(
                 logger.error(f"Failed to save zones config: {e}")
 
         for task in [self._save_task, self._watchdog_task, self._db_maintenance_task,
-                     self._announce_task, self._zones_init_task, self._scan_task]:
+                     self._announce_task, self._zones_init_task, self._scan_task,
+                     getattr(self, "_mesh_watch_task", None)]:
             if task and not task.done():
                 task.cancel()
                 with suppress(asyncio.CancelledError):

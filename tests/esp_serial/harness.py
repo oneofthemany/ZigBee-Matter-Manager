@@ -15,6 +15,7 @@ from pathlib import Path
 if "ZMM_DATA_DIR" not in os.environ:
     os.environ["ZMM_DATA_DIR"] = tempfile.mkdtemp(prefix="zmm_test_data_")
     atexit.register(shutil.rmtree, os.environ["ZMM_DATA_DIR"], True)
+    os.chdir(os.environ["ZMM_DATA_DIR"])     # imported modules open ./logs relative to the cwd
 
 REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:

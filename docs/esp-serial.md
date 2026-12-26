@@ -10,6 +10,8 @@ read the log, set Wi-Fi, read device facts, back up, flash and restore.
 | `modules/esp_esptool.py` | esptool sessions; parsers for esptool, partition tables and boot logs |
 | `routes/esp_serial_routes.py` | `/api/esp-serial/*`, admin |
 | `static/js/esp-serial-settings.js` | the sub-tabbed panel; Web Serial for a speaker on this computer |
+| `static/js/esp-serial-browser.js` | info, backup and flash from this computer, through esptool-js |
+| `static/vendor/esptool-js/` | esptool-js, vendored (see below) |
 | `data/esp_serial/` | `restarts.json`, `backups/`, `images/` |
 | `tests/esp_serial/` | a pty plays the speaker; esptool is a recording fake |
 
@@ -72,11 +74,47 @@ SHA-256. It holds the speaker's saved settings, Wi-Fi password included.
 
 Flashing writes a factory or full-flash image (first byte `0xE9`, the
 bootloader header) at offset 0, or a backup to restore. It is refused unless
-that speaker has a backup, and needs the last six characters of its MAC typed
-to confirm. App-only update images belong to the speaker's own update.
+that speaker has a backup, and needs the speaker's name typed to confirm —
+the name it was given when added under ESPHome (matched by MAC), or the last
+six characters of its MAC when it has none there. Case and spacing don't
+matter. App-only update images belong to the speaker's own update.
 
 ## On this computer
 
 With the speaker plugged into the PC running the browser (Chrome or Edge,
-over HTTPS), Web Serial reads the log and does Improv. Info, backup and
-flashing need it on the hub.
+over HTTPS), Web Serial reads the log and does Improv, and esptool-js does
+info, backup and flash — under the hub's rules, which the server keeps:
+
+- The speaker is keyed by its chip MAC as `usb:<MAC>`, the key the hub path
+  gets from the USB serial, so its cooldown and backups are the same on
+  either side.
+- Web Serial doesn't expose the USB serial, so the MAC is known only once
+  esptool-js has connected — which already stops the firmware. With the MAC
+  known from an earlier step on this connection, `browser/admit` is asked
+  before the port is touched. Without it, the restart is recorded right
+  after connecting; inside the cooldown the browser then does nothing but
+  reset out, and says how long to wait.
+- Flashing needs the MAC known first (device info or a backup on this
+  connection). `browser/flash` checks the acknowledgement, the cooldown, the
+  source, a backup of `usb:<MAC>` and the typed name, and records the
+  restart, all before any reset; the image's SHA-256 is checked before that,
+  and a different chip on the port gets nothing written.
+- A backup is read with the stub's MD5 check and uploaded with its SHA-256
+  to `browser/backups`, stored under `data/esp_serial/backups/` like the
+  hub's (`"source": "browser"`).
+- Every session leaves by a hard reset (DTR low, an RTS pulse: it boots
+  from flash), listens 6 s on the still-open port and posts what it heard to
+  `browser/boot`, which reads it as the hub path does.
+
+The routes are `/api/esp-serial/browser/*` and
+`/api/esp-serial/images/{id}/download`, admin like the rest.
+
+### esptool-js
+
+Vendored from the npm registry: esptool-js **0.8.0** (tarball sha1
+`de300ad07bb421fa411b04da985baf3de1a1b713`, as the registry lists it), its
+self-contained `bundle.js` (sha256
+`63ad69922748e250fda9b1949609a96179c5bf6ede150988cfd5e6c3230bb852`) and its
+Apache-2.0 `LICENSE`. It imports and fetches nothing, and loads only when a
+restarting operation runs from this computer. `tests/esp_serial/test_browser.py`
+checks the digest, so an update means a new pin here.

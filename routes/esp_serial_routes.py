@@ -5,6 +5,7 @@ reflash hardware, and backups hold Wi-Fi credentials. docs/esp-serial.md.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Callable, Dict
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -74,6 +75,58 @@ def register_esp_serial_routes(app: FastAPI, get_manager: Callable[[], EspSerial
         except LookupError as e:
             raise _http(e)
         return FileResponse(path, media_type="application/octet-stream", filename=f"{meta['id']}.bin")
+
+    @app.get("/api/esp-serial/images/{iid}/download")
+    async def download_image(iid: str, _=admin):
+        try:
+            path, meta = mgr().source(f"image:{iid}")
+        except LookupError as e:
+            raise _http(e)
+        return FileResponse(path, media_type="application/octet-stream", filename=f"{meta['id']}.bin")
+
+    # Browser path: the speaker is on the browser's PC; the server keeps the rules and the backups.
+
+    @app.get("/api/esp-serial/browser/speakers/{mac}")
+    async def browser_speaker(mac: str, _=admin):
+        try:
+            return mgr().browser_speaker(mac)
+        except Exception as e:                  # noqa: BLE001
+            raise _http(e)
+
+    @app.post("/api/esp-serial/browser/admit")
+    async def browser_admit(body: Dict[str, Any], _=admin):
+        try:
+            return mgr().browser_admit(body.get("mac"), **flags(body), connected=body.get("connected") is True)
+        except Exception as e:                  # noqa: BLE001
+            raise _http(e)
+
+    @app.post("/api/esp-serial/browser/boot")
+    async def browser_boot(body: Dict[str, Any], _=admin):
+        try:
+            return mgr().browser_boot(body.get("mac"), body.get("log"))
+        except Exception as e:                  # noqa: BLE001
+            raise _http(e)
+
+    @app.post("/api/esp-serial/browser/backups")
+    async def browser_backup(request: Request, mac: str = "", chip: str = "", _=admin):
+        if int(request.headers.get("content-length") or 0) > MAX_IMAGE:
+            raise HTTPException(413, "Backup too large")
+        body = await request.body()
+        if len(body) > MAX_IMAGE:
+            raise HTTPException(413, "Backup too large")
+        try:
+            return await asyncio.to_thread(mgr().save_browser_backup, body, mac, chip,
+                                           request.headers.get("x-content-sha256"))
+        except Exception as e:                  # noqa: BLE001
+            raise _http(e)
+
+    @app.post("/api/esp-serial/browser/flash")
+    async def browser_flash(body: Dict[str, Any], _=admin):
+        try:
+            return mgr().browser_flash(body.get("mac"), str(body.get("source") or ""),
+                                       str(body.get("confirm") or ""), **flags(body))
+        except Exception as e:                  # noqa: BLE001
+            raise _http(e)
 
     @app.get("/api/esp-serial/jobs/{jid}")
     async def job(jid: str, _=admin):
