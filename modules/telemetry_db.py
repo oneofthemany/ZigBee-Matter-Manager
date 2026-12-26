@@ -160,6 +160,8 @@ def _get_db():
         with _db_lock:
             if _db is not None:
                 return _db
+            if _closed:
+                raise RuntimeError("telemetry database is closed")
             os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
             db = _connect_local_db(DB_PATH)
             _init_tables(db)
@@ -699,6 +701,8 @@ def _get_octopus_db():
         with _octopus_db_lock:
             if _octopus_db is not None:
                 return _octopus_db
+            if _closed:
+                raise RuntimeError("telemetry database is closed")
             import duckdb
             os.makedirs(os.path.dirname(OCTOPUS_DB_PATH), exist_ok=True)
             db = duckdb.connect(OCTOPUS_DB_PATH)
@@ -808,6 +812,8 @@ def _get_system_db():
         with _system_db_lock:
             if _system_db is not None:
                 return _system_db
+            if _closed:
+                raise RuntimeError("telemetry database is closed")
             os.makedirs(os.path.dirname(SYSTEM_DB_PATH), exist_ok=True)
             # Same guarded open as the main DB: this file gets the 0-byte-stub
             # and unreplayable-WAL healing too, rather than a bare connect().
@@ -2127,7 +2133,15 @@ def flush_appender():
             logger.warning(f"Appender flush failed: {e}")
 
 def close():
-    """Close the database connections."""
+    """Close the database connections for good: later opens raise, so a late
+    writer cannot leave a WAL behind. Blocks for the checkpoints; call off the loop."""
+    global _closed
+    with _db_lock, _octopus_db_lock, _system_db_lock:
+        _closed = True
+        _close_all()
+
+
+def _close_all():
     global _db, _appender, _octopus_db, _system_db, _system_appender
     if _appender is not None:
         try:

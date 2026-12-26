@@ -523,6 +523,8 @@ class ZigbeeService(
                 self._db_maintenance_task = asyncio.create_task(
                     self._db_maintenance_loop()
                 )
+                from modules import mesh_watch
+                self._mesh_watch_task = asyncio.create_task(mesh_watch.run(self))
 
                 # Load saved polling intervals
                 for ieee, interval in self.polling_config.items():
@@ -1029,7 +1031,8 @@ class ZigbeeService(
         try:
             if ieee in self.devices:
                 self.devices[ieee].update_last_seen()
-                from modules import zmm_settings
+                from modules import mesh_watch, zmm_settings
+                mesh_watch.heard(ieee)
                 zmm_settings.on_heard(self.devices[ieee])
         except Exception:
             pass

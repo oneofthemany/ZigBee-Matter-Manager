@@ -1214,7 +1214,7 @@ async def lifespan(app: FastAPI):
     heating_controller.stop()
     heating_anomaly_watcher.stop()
     from modules.telemetry_db import close as close_telemetry_db
-    close_telemetry_db()
+    await asyncio.to_thread(close_telemetry_db)
     virtual_provider = getattr(app.state, "virtual_provider", None)
     if virtual_provider:
         await virtual_provider.stop()
