@@ -16,6 +16,7 @@ import { LOCAL_ID } from './local-player.js';
 import * as eq from './eq.js';
 import { mountScope, unmountScope } from './eq-scope.js';
 import { wsWatch } from './websocket.js';
+import { dropSlider, holdSlider, onSliderSettled, renderAround, sliderAttrs, sliderHeld, sliderValue } from './slider-hold.js';
 
 let _remote = [];           // players from /api/media/players (Cast / WiiM)
 let _players = [];          // _remote + the "This device" entry, as rendered
@@ -269,8 +270,15 @@ async function loadPlayers() {
 // and on a phone it saves scrolling past every idle speaker. The sort is
 // stable, so ties keep the usual order (local, then discovery order).
 function _rebuild() {
+    const order = _players.map(p => p.player_id);
     _players = [local.snapshot(), ..._remote];
-    _players.sort((a, b) => (b.state === 'playing') - (a.state === 'playing'));
+    if (sliderHeld(document.getElementById('mediaGroupPane'))) {
+        // A card must not move while a finger is on its slider.
+        const at = p => (order.includes(p.player_id) ? order.indexOf(p.player_id) : order.length);
+        _players.sort((a, b) => at(a) - at(b));
+    } else {
+        _players.sort((a, b) => (b.state === 'playing') - (a.state === 'playing'));
+    }
     _syncPosAnchors();
 }
 
@@ -296,9 +304,9 @@ function handleMediaState(payload) {
     _remote = payload.players || [];
     _rebuild();
     autoSelect();
-    // Don't yank a volume slider out from under the user mid-drag.
+    // Seek and EQ sliders in use are left alone; volume sliders look after themselves.
     const active = document.activeElement;
-    if (active && active.type === 'range') return;
+    if (active && active.type === 'range' && !active.dataset?.sliderKey) return;
     if (_mediaTab !== 'players') return;   // a group tab owns the pane
     renderPlayers();
 }
@@ -406,7 +414,7 @@ function renderPlayers() {
         _playerFilter = 'all';
     const shown = _playerFilter === 'all'
         ? _players : _players.filter(p => p.provider === _playerFilter);
-    el.innerHTML = _renderPlayerFilter(filters) + noRemote + shown.map(p => {
+    const drawn = renderAround(el, _renderPlayerFilter(filters) + noRemote + shown.map(p => {
         const selected = p.player_id === _selectedId;
         const playing = p.state === 'playing';
         const lyricsLink = (p.media_type === 'tidal' && p.now_playing_id)
@@ -438,7 +446,7 @@ function renderPlayers() {
             ? `<button class="btn btn-link p-0 ms-1 align-self-center text-decoration-none" title="Artist: radio & other albums"
                   onclick="event.stopPropagation();window.mediaArtistPanel('${esc(p.player_id)}','${esc(p.now_playing_id)}')"><i class="fas fa-record-vinyl"></i></button>`
             : '';
-        const vol = Math.round((p.volume || 0) * 100);
+        const vol = sliderValue(volKey(p.player_id), Math.round((p.volume || 0) * 100));
         const disabled = p.available ? '' : 'disabled';
         const pid = esc(p.player_id);
         const q = p.queue;                       // queue summary or null
@@ -510,6 +518,7 @@ function renderPlayers() {
                 <i class="fas fa-volume-low"></i>
               </button>
               <input type="range" class="form-range flex-grow-1" id="vol-${pidE}" min="0" max="100" value="${vol}" ${disabled}
+                     ${sliderAttrs(volKey(p.player_id), VOL_TOLERANCE)}
                      oninput="window.mediaVolLabel('${pid}', this.value)"
                      onchange="window.mediaSetVolume('${pid}', this.value)">
               <button class="btn btn-sm btn-outline-secondary zmm-vol-step" ${disabled}
@@ -528,7 +537,8 @@ function renderPlayers() {
           ${q && p.provider !== 'local' ? queueControls(p, q) : ''}
           </div>
         </div>`;
-    }).join('');
+    }).join(''));
+    if (!drawn) return;
     for (const pid of _eqOpen) renderEqPanel(pid);
     for (const pid of _devOpen) renderDevPanel(pid);
     if (!_eqOpen.has(LOCAL_ID)) unmountScope('eqspec-local');
@@ -1116,10 +1126,24 @@ async function control(playerId, action) {
 
 async function setVolume(playerId, value) {
     const level = Math.max(0, Math.min(1, Number(value) / 100));
-    if (playerId === LOCAL_ID) { local.setVolume(level); return; }
+    if (playerId === LOCAL_ID) { dropSlider(volKey(playerId)); local.setVolume(level); return; }
     const r = await apiPost('/api/media/volume', { player_id: playerId, level });
-    if (!r.success) toast(r.error || 'Volume failed', 'error');
+    if (r.success) {
+        // The hub polls speakers every 10 s, longer than the slider waits.
+        const p = _remote.find(x => x.player_id === playerId);
+        if (p) p.volume = level;
+        return;
+    }
+    toast(r.error || 'Volume failed', 'error');
+    dropSlider(volKey(playerId));
+    if (_mediaTab === 'players') renderPlayers();
 }
+
+// Ends in ':' so that dropping one player's value can't match another's.
+const volKey = playerId => `media:vol:${playerId}:`;
+const VOL_TOLERANCE = 2;
+
+onSliderSettled('media:vol:', () => { if (_mediaTab === 'players') renderPlayers(); });
 
 // ±step nudge for the mobile volume buttons. Reads the slider rather than the
 // last snapshot so repeated taps compound instead of racing the 10s refresh.
@@ -1128,6 +1152,7 @@ function volStep(playerId, delta) {
     if (!slider || slider.disabled) return;
     const next = Math.max(0, Math.min(100, Number(slider.value) + delta));
     slider.value = next;
+    holdSlider(volKey(playerId), next, VOL_TOLERANCE);
     volLabel(playerId, next);
     setVolume(playerId, next);
 }

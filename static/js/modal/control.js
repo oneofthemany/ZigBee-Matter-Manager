@@ -8,42 +8,9 @@ import { hasCluster } from './config.js';
 import { escapeHtml } from '../utils.js';
 import { renderScheduleSection, bindScheduleEvents } from './schedule.js';
 import { UNKNOWN, anyTrue, isClosed, isOnAt, meterReading, reading, show } from '../device-readings.js';
+import { sliderAttrs, sliderValue } from '../slider-hold.js';
 
 const log = zmmLog('modal-control');
-
-// Interaction debounce timer
-let interactionTimeout = null;
-const INTERACTION_DEBOUNCE_MS = 2000;
-let activeTouchSlider = null;
-
-// Track last-seen calibration state per Aqara TRV. Used to fire a one-shot
-// toast on transition INTO a non-ready state so the user is alerted without
-// being spammed on every WebSocket update.
-const _aqaraCalStateLastSeen = new Map();
-
-/**
- * Classify an Aqara TRV's calibration state from its reported attributes.
- * Returns: 'ready' | 'in_progress' | 'error' | 'needs_setup' | 'needs_cal' | null
- *
- * Default-to-needs-cal: if the device hasn't yet pushed any calibration
- * attribute (common for freshly-joined sleepy TRVs), we assume it's not
- * calibrated. The badge clears the moment the device confirms it's ready.
- *
- * Returns null for non-Aqara devices so callers can short-circuit.
- */
-function getAqaraTRVCalibrationState(device) {
-    if (!isAqaraTRV(device)) return null;
-    const s = device.state || {};
-    if (s.setup_mode === true) return 'needs_setup';
-    const cal = s.calibration_status;
-    if (cal === 'ready') return 'ready';
-    if (cal === 'in_progress') return 'in_progress';
-    if (cal === 'error') return 'error';
-    if (cal === 'not_ready') return 'needs_cal';
-    // Unknown / never-reported — for a TRV that may be brand new, assume
-    // not yet calibrated. Badge will clear when device confirms 'ready'.
-    return 'needs_cal';
-}
 
 // HEATING-CONTROLLER INTEGRATION
 // The heating controller may be actively managing some receivers and TRVs.
@@ -226,46 +193,9 @@ function managedBadge() {
 }
 
 /**
- * Mark control interaction as active and set debounced clear
- */
-function setInteractionActive() {
-    state.controlInteractionActive = true;
-    if (interactionTimeout) clearTimeout(interactionTimeout);
-    interactionTimeout = setTimeout(() => {
-        if (!activeTouchSlider) {
-            state.controlInteractionActive = false;
-        }
-    }, INTERACTION_DEBOUNCE_MS);
-}
-
-// Touch-aware interaction lock
-document.addEventListener('touchstart', function(e) {
-    if (e.target.matches('#tab-control input[type="range"]')) {
-        activeTouchSlider = e.target;
-        setInteractionActive();
-    }
-}, { passive: true });
-
-document.addEventListener('touchend', function() {
-    if (activeTouchSlider) {
-        activeTouchSlider = null;
-        setInteractionActive();
-    }
-}, { passive: true });
-
-document.addEventListener('touchcancel', function() {
-    if (activeTouchSlider) {
-        activeTouchSlider = null;
-        setInteractionActive();
-    }
-}, { passive: true });
-
-/**
  * Send brightness command with optimistic UI update
  */
 window.sendBrightnessCommand = function(ieee, value, epId, labelId) {
-    setInteractionActive();
-
     // Optimistic UI update - update label immediately
     const label = document.getElementById(labelId);
     if (label) {
@@ -280,7 +210,6 @@ window.sendBrightnessCommand = function(ieee, value, epId, labelId) {
  * Handle slider input (during drag) - optimistic label update only
  */
 window.onBrightnessInput = function(value, labelId) {
-    setInteractionActive();
     const label = document.getElementById(labelId);
     if (label) {
         label.textContent = `Brightness: ${value}%`;
@@ -291,8 +220,6 @@ window.onBrightnessInput = function(value, labelId) {
  * Send color temp command with optimistic UI update
  */
 window.sendColorTempCommand = function(ieee, kelvin, epId, labelId) {
-    setInteractionActive();
-
     const label = document.getElementById(labelId);
     if (label) {
         label.textContent = `Color Temp: ${kelvin}K`;
@@ -305,7 +232,6 @@ window.sendColorTempCommand = function(ieee, kelvin, epId, labelId) {
  * Handle color temp slider input
  */
 window.onColorTempInput = function(kelvin, labelId) {
-    setInteractionActive();
     const label = document.getElementById(labelId);
     if (label) {
         label.textContent = `Color Temp: ${kelvin}K`;
@@ -316,8 +242,6 @@ window.onColorTempInput = function(kelvin, labelId) {
  * Send position command for covers with optimistic update
  */
 window.sendPositionCommand = function(ieee, value, labelId) {
-    setInteractionActive();
-
     const label = document.getElementById(labelId);
     if (label) {
         label.textContent = `Position: ${value}%`;
@@ -330,230 +254,11 @@ window.sendPositionCommand = function(ieee, value, labelId) {
  * Handle position slider input
  */
 window.onPositionInput = function(value, labelId) {
-    setInteractionActive();
     const label = document.getElementById(labelId);
     if (label) {
         label.textContent = `Position: ${value}%`;
     }
 };
-
-/**
- * Update only the values/badges in control tab without full re-render
- * Called by refreshModalState when user is interacting
- */
-export function updateControlValues(device) {
-    const s = device.state || {};
-    const ieee = device.ieee;
-    const interacting = state.controlInteractionActive;
-    const _isAqara = isAqaraTRV(device);
-
-    // Update ON/OFF badges and controls for each endpoint
-    if (device.capabilities && Array.isArray(device.capabilities)) {
-        device.capabilities.forEach(ep => {
-            const epId = ep.id;
-            const isOn = s[`on_${epId}`] !== undefined ? s[`on_${epId}`] : (epId === 1 ? s.on : false);
-
-            // Update ON/OFF badge (always safe)
-            const badge = document.querySelector(`[data-ep-badge="${epId}"]`);
-            if (badge) {
-                badge.className = isOn ? 'badge bg-success' : 'badge bg-secondary';
-                badge.textContent = isOn ? 'ON' : 'OFF';
-            }
-
-            // Skip all slider/label updates during active interaction
-            if (interacting) return;
-
-            // Update brightness slider and label
-            const brightness = s[`brightness_${epId}`] !== undefined ? s[`brightness_${epId}`] : (epId === 1 ? s.brightness : null);
-            if (brightness !== null) {
-                const briLabelId = `bri-label-${ieee}-${epId}`;
-                const briLabel = document.getElementById(briLabelId);
-                if (briLabel) {
-                    briLabel.textContent = `Brightness: ${brightness}%`;
-                }
-            }
-
-            // Update color picker and saturation slider from device state
-            const hue = s.hue || s.color_hue || 0;
-            const sat = s.saturation || s.color_saturation || 254;
-
-            // Convert ZCL format (0-254) to CSS format (hue 0-360, sat 0-100)
-            const cssHue = Math.round((hue / 254) * 360);
-            const cssSat = Math.round((sat / 254) * 100);
-
-            // Update color picker
-            const picker = document.getElementById(`colorPicker_${ieee}_${epId}`);
-            if (picker && window.hslToHex) {
-                picker.value = window.hslToHex(cssHue, cssSat, 50);
-            }
-
-            // Update saturation slider
-            const satSlider = document.getElementById(`satSlider_${ieee}_${epId}`);
-            if (satSlider) {
-                satSlider.value = cssSat;
-            }
-
-            // Update color temp slider and label
-            const colorTemp = s[`color_temp_${epId}`] || (epId === 1 ? s.color_temp : null);
-            if (colorTemp) {
-                const kelvin = Math.round(1000000 / colorTemp);
-                const ctLabelId = `ct-label-${ieee}-${epId}`;
-                const ctLabel = document.getElementById(ctLabelId);
-                if (ctLabel) {
-                    ctLabel.textContent = `Color Temp: ${kelvin}K`;
-                }
-            }
-        });
-    }
-
-    // Update thermostat current temp display.
-    // For Aqara TRVs in external-sensor mode, prefer external_temperature over
-    // the device's own probe (which reads the pipe, not the room).
-    const currentTempEl = document.querySelector('[data-thermostat-current]');
-    if (currentTempEl) {
-        const liveTemp = getDisplayTemp(s, _isAqara);
-        if (liveTemp !== null) {
-            currentTempEl.textContent = `${Number(liveTemp).toFixed(2)}°C`;
-        }
-    }
-
-    // Update thermostat target setpoint display
-    const setpointEl = document.querySelector(`[data-thermostat-setpoint="${ieee}"]`);
-    if (setpointEl) {
-        const rawTarget = s.occupied_heating_setpoint || s.heating_setpoint || s.temperature_setpoint;
-        if (rawTarget !== undefined) {
-            setpointEl.textContent = `${Number(rawTarget).toFixed(2)}°C`;
-        }
-    }
-
-    // Update thermostat badge (heating/standby/off).
-    // Use aqara_system_mode for Aqara TRVs — system_mode (ZCL 0x0201) is
-    // absent or unreliable on these devices; their actual mode is stored in
-    // the manufacturer cluster and surfaced as aqara_system_mode.
-    // Aqara TRVs also never report running_state/hvac_action, so heat mode
-    // directly means the valve is open — show Heat, not Standby.
-    const badgeEl = document.querySelector(`[data-thermostat-badge="${ieee}"]`);
-    if (badgeEl) {
-        const sysMode = getEffectiveSystemMode(s, _isAqara);
-        const hvacAction = s.hvac_action || 'idle';
-        let badgeHtml;
-        if (_isAqara) {
-            if (String(sysMode).toLowerCase() === 'heat') {
-                badgeHtml = '<span class="badge bg-danger"><i class="fas fa-fire"></i> Heat</span>';
-            } else {
-                badgeHtml = '<span class="badge bg-dark"><i class="fas fa-power-off"></i> Off</span>';
-            }
-        } else if (hvacAction === 'heating') {
-            badgeHtml = '<span class="badge bg-danger"><i class="fas fa-fire"></i> Heating</span>';
-        } else if (sysMode === 'off' || hvacAction === 'off') {
-            badgeHtml = '<span class="badge bg-dark"><i class="fas fa-power-off"></i> Off</span>';
-        } else {
-            badgeHtml = '<span class="badge bg-warning text-dark"><i class="fas fa-pause"></i> Standby</span>';
-        }
-        // Only update the first child (badge), preserve battery badge if present
-        const existingBadge = badgeEl.querySelector('.badge:first-child');
-        if (existingBadge) {
-            existingBadge.outerHTML = badgeHtml;
-        }
-    }
-
-    // Update Aqara TRV state-only badges (window/valve/calibration/setup)
-    const aqHdr = document.querySelector(`[data-aqara-trv-badges="${ieee}"]`);
-    if (aqHdr) {
-        const windowOpen = !!s.window_open;
-        const valveAlarm = !!s.valve_alarm;
-        const calStatus = s.calibration_status || s.motor_calibration || 'idle';
-        const calState = getAqaraTRVCalibrationState(device);
-        const isAttention = calState && calState !== 'ready';
-
-        // Fire a one-shot toast on transition INTO a non-ready state so
-        // the user is alerted without being spammed on every WS update.
-        const lastState = _aqaraCalStateLastSeen.get(ieee);
-        if (isAttention && lastState !== calState && window.toast &&
-            typeof window.toast.warning === 'function') {
-            const friendly = device.friendly_name || device.name || ieee;
-            let msg;
-            if (calState === 'needs_setup') {
-                msg = `${friendly}: TRV is in setup mode (E11). ` +
-                      `Triple-tap the button on the device to start calibration.`;
-            } else if (calState === 'needs_cal') {
-                msg = `${friendly}: TRV not yet calibrated. ` +
-                      `Triple-tap the button on the device to calibrate. ` +
-                      `Setpoint commands won't take effect reliably until then.`;
-            } else if (calState === 'error') {
-                msg = `${friendly}: Calibration failed. ` +
-                      `Triple-tap the button on the device to retry, or check the valve mounting.`;
-            } else {
-                // 'in_progress' — informational, less alarming
-                msg = `${friendly}: Calibration in progress (~2 minutes).`;
-            }
-            window.toast.warning(msg);
-        }
-        _aqaraCalStateLastSeen.set(ieee, calState);
-
-        // Build header badge for setup/calibration state
-        let setupBadgeHtml = '';
-        if (calState === 'needs_setup') {
-            setupBadgeHtml = '<span class="badge bg-warning text-dark me-1"><i class="fas fa-screwdriver-wrench"></i> Setup mode</span>';
-        } else if (calState === 'needs_cal') {
-            setupBadgeHtml = '<span class="badge bg-warning text-dark me-1"><i class="fas fa-screwdriver-wrench"></i> Needs calibration</span>';
-        } else if (calState === 'in_progress') {
-            setupBadgeHtml = '<span class="badge bg-info text-dark me-1"><i class="fas fa-spinner fa-spin"></i> Calibrating</span>';
-        } else if (calState === 'error') {
-            setupBadgeHtml = '<span class="badge bg-danger me-1"><i class="fas fa-triangle-exclamation"></i> Cal error</span>';
-        }
-
-        aqHdr.innerHTML =
-            setupBadgeHtml +
-            (windowOpen ? '<span class="badge bg-warning text-dark me-1"><i class="fas fa-window-maximize"></i> Window open</span>' : '') +
-            (valveAlarm ? '<span class="badge bg-danger me-1"><i class="fas fa-exclamation-triangle"></i> Valve alarm</span>' : '') +
-            `<span class="badge bg-secondary">${String(calStatus).replace(/_/g, ' ')}</span>`;
-
-        // Toggle the in-card setup banner
-        const banner = document.querySelector(`[data-aqara-setup-banner="${ieee}"]`);
-        if (banner) {
-            banner.classList.toggle('d-none', !isAttention || calState === 'in_progress');
-            // Update banner text content live based on state
-            const bannerBody = banner.querySelector('[data-aqara-setup-banner-body]');
-            if (bannerBody && isAttention && calState !== 'in_progress') {
-                bannerBody.innerHTML = aqaraSetupBannerCopy(calState);
-            }
-        }
-    }
-}
-
-/**
- * Copy text for the in-card setup/calibration banner.
- * Returned HTML is inserted into the banner's body div.
- */
-function aqaraSetupBannerCopy(calState) {
-    if (calState === 'needs_setup') {
-        return `<strong>This TRV is in setup mode (E11)</strong> and is not yet calibrated.
-                <span class="text-muted">Controls below will not take effect until calibration completes.</span>
-                <div class="mt-1">
-                    To start: <strong>triple-tap the button on the TRV body</strong>.
-                    Calibration takes about two minutes — the valve will move through its full range.
-                    The badge above will update to <em>ready</em> when finished.
-                </div>`;
-    }
-    if (calState === 'error') {
-        return `<strong>Calibration failed.</strong>
-                <span class="text-muted">The valve didn't complete its calibration cycle.</span>
-                <div class="mt-1">
-                    <strong>Triple-tap the button on the TRV</strong> to retry.
-                    If it keeps failing, check the valve adapter is correctly fitted and
-                    the valve pin moves freely.
-                </div>`;
-    }
-    // 'needs_cal' — generic "not ready" without explicit setup-mode flag
-    return `<strong>This TRV has not been calibrated yet.</strong>
-            <span class="text-muted">Setpoint and mode commands won't take effect reliably until calibration completes.</span>
-            <div class="mt-1">
-                To start: <strong>triple-tap the button on the TRV body</strong>.
-                Calibration takes about two minutes — the valve will move through its full range.
-                The badge above will update to <em>ready</em> when finished.
-            </div>`;
-}
 
 const onOffText = on => (on === undefined ? UNKNOWN : on ? 'ON' : 'OFF');
 const toneOf = badge => ({ 'bg-success': 'text-success', 'bg-danger': 'text-danger' }[badge] || 'text-secondary');
@@ -718,7 +423,8 @@ export function renderControlTab(device) {
     const hasCover = hasCluster(device, 0x0102);
     if (hasCover) {
         controlsFound = true;
-        const position = s.position ?? undefined;
+        const posKey = `dev:${device.ieee}:pos`;
+        const position = sliderValue(posKey, s.position ?? undefined);
         const coverClosed = s.is_closed;
         const posLabelId = `pos-label-${device.ieee}`;
 
@@ -741,7 +447,7 @@ export function renderControlTab(device) {
                         </div>
                         <div class="col-12">
                             <label id="${posLabelId}" class="form-label small text-muted">Position: ${show(position, '%')}</label>
-                            <input type="range" class="form-range" min="0" max="100" value="${position ?? 50}"
+                            <input type="range" class="form-range" min="0" max="100" value="${position ?? 50}" ${sliderAttrs(posKey, 2)}
                                    oninput="window.onPositionInput(this.value, '${posLabelId}')"
                                    onchange="window.sendPositionCommand('${device.ieee}', this.value, '${posLabelId}')">
                             <div class="d-flex justify-content-between small text-muted">
@@ -1160,9 +866,11 @@ export function renderControlTab(device) {
             if (hasOnOff || hasLevel || hasColor) {
                 controlsFound = true;
                 const isOn = isOnAt(device, epId);
-                const brightness = reading(device, 'brightness', epId);
+                const briKey = `dev:${device.ieee}:bri:${epId}`;
+                const brightness = sliderValue(briKey, reading(device, 'brightness', epId));
+                const ctKey = `dev:${device.ieee}:ct:${epId}`;
                 const mireds = reading(device, 'color_temp', epId);
-                const kelvin = mireds ? Math.round(1000000 / mireds) : undefined;
+                const kelvin = sliderValue(ctKey, mireds ? Math.round(1000000 / mireds) : undefined);
 
                 // Unique IDs for this endpoint's controls
                 const briLabelId = `bri-label-${device.ieee}-${epId}`;
@@ -1197,7 +905,7 @@ export function renderControlTab(device) {
                     html += `
                         <div class="mb-3">
                             <label id="${briLabelId}" class="form-label small text-muted">Brightness: ${show(brightness, '%')}</label>
-                            <input type="range" class="form-range" min="0" max="100" value="${brightness ?? 0}"
+                            <input type="range" class="form-range" min="0" max="100" value="${brightness ?? 0}" ${sliderAttrs(briKey, 2)}
                                    oninput="window.onBrightnessInput(this.value, '${briLabelId}')"
                                    onchange="window.sendBrightnessCommand('${device.ieee}', this.value, ${epId}, '${briLabelId}')">
                         </div>`;
@@ -1208,7 +916,8 @@ export function renderControlTab(device) {
                     const sat = s.saturation ?? s.color_saturation ?? 254;
                     const colorMode = s.color_mode || 'color_temp';
                     const cssHue = Math.round((hue / 254) * 360);
-                    const cssSat = Math.round((sat / 254) * 100);
+                    const satKey = `dev:${device.ieee}:sat:${epId}`;
+                    const cssSat = sliderValue(satKey, Math.round((sat / 254) * 100));
 
                     html += `
                         <div class="mb-3">
@@ -1224,7 +933,7 @@ export function renderControlTab(device) {
                         </div>
                         <div id="colorTempPanel_${epId}" class="mb-3" style="${colorMode !== 'color_temp' ? 'display:none' : ''}">
                             <label id="${ctLabelId}" class="form-label small text-muted">Color Temp: ${show(kelvin, 'K')}</label>
-                            <input type="range" class="form-range" min="2000" max="6500" value="${kelvin ?? 2700}"
+                            <input type="range" class="form-range" min="2000" max="6500" value="${kelvin ?? 2700}" ${sliderAttrs(ctKey, 100)}
                                    style="background: linear-gradient(to right, #ffae00, #ffead1, #fff, #d1eaff, #99ccff);"
                                    oninput="window.onColorTempInput(this.value, '${ctLabelId}')"
                                    onchange="window.sendColorTempCommand('${device.ieee}', this.value, ${epId}, '${ctLabelId}')">
@@ -1237,7 +946,7 @@ export function renderControlTab(device) {
                                        onchange="window.sendColorFromPicker('${device.ieee}', this.value, ${epId})">
                                 <div class="flex-grow-1">
                                     <label class="form-label small text-muted mb-0">Saturation</label>
-                                    <input type="range" class="form-range" min="0" max="100" value="${cssSat}" id="satSlider_${device.ieee}_${epId}"
+                                    <input type="range" class="form-range" min="0" max="100" value="${cssSat}" id="satSlider_${device.ieee}_${epId}" ${sliderAttrs(satKey, 2)}
                                            onchange="window.sendHSColor('${device.ieee}', null, this.value, ${epId})">
                                 </div>
                             </div>

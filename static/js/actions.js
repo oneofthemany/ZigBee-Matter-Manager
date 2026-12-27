@@ -9,6 +9,7 @@ import { state } from './state.js';
 import { refreshModalState } from './device-modal.js';
 import { confirmDialog, promptDialog } from './dialogs.js';
 import { expectedState, guessState } from './device-readings.js';
+import { dropSlider } from './slider-hold.js';
 
 const log = zmmLog('actions');
 
@@ -32,6 +33,7 @@ const log = zmmLog('actions');
          keep: guess.keep,
          undo() {
              guess.undo();
+             dropSlider(`dev:${dev.ieee}:`);
              refreshVisibleDevice(state.deviceCache[dev.ieee] || dev);
          },
      };
@@ -88,6 +90,7 @@ export async function sendCommand(ieee, command, value = null, endpoint = null) 
 
     // Shown before the request: the reply waits for the radio's ACK and its
     // retries, so updating only on success makes every tap feel seconds late.
+    if (['open', 'close', 'stop'].includes(command)) dropSlider(`dev:${ieee}:pos`);
     const guess = applyOptimisticUpdate(ieee, command, value, endpoint);
 
     try {

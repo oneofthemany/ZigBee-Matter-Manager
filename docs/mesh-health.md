@@ -105,10 +105,16 @@ time, at most once per device in 30 minutes and 6 times in 24 hours.
 - **No stranger stays.** Any device ZMM did not know when the window opened is
   sent away through the ban manager (`add_rule`), without going on the ban list.
   Each router counts its own 120 s from when its request arrives, so strangers
-  are refused until 5 s after the last of them has closed.
+  are refused until 5 s after the last of them has closed. A device counts from
+  when the radio lets it in (§1), however late it announces itself.
+- **A stranger stays refused.** A leave request can fail, so a refused device is
+  sent away again each time it returns, across restarts. To add it, open joining
+  yourself and pair it again. The refused devices, and when an open rescue ends,
+  are in `data/rescue_refused.json`.
 - **Your own pairing wins.** No rescue starts while you have joining open, and
   opening or closing joining ends a rescue at once, so the device you are
-  pairing is not sent away.
+  pairing is not sent away. Once your joining is over, strangers are refused
+  again until the routers the rescue opened have closed.
 
 The start, the result (back or still lost) and every device sent away are
 logged. ZMM cannot choose which router a device joins through, and a device that

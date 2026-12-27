@@ -2123,6 +2123,10 @@ class ZigbeeService(
             logger.warning(f"permit_join failed: {error_msg}")
             return {"success": False, "error": error_msg}
 
+        # Before anything changes: a request that can't run must not end a rescue.
+        if duration and ieee and ieee not in self.devices:
+            return {"success": False, "error": "Target device not found"}
+
         # A rescue window refuses strangers; the device being paired is one.
         from modules import mesh_watch
         mesh_watch.user_permit()
@@ -2141,8 +2145,6 @@ class ZigbeeService(
 
         if ieee:
             self._permit_join_via = ieee
-            if ieee not in self.devices:
-                return {"success": False, "error": "Target device not found"}
             try:
                 zdev = self.devices[ieee].zigpy_dev
                 await zdev.zdo.Mgmt_Permit_Joining_req(duration, 1)
@@ -2151,6 +2153,7 @@ class ZigbeeService(
             except Exception as e:
                 # Add verbose logging instead of silently swallowing the error!
                 logger.error(f"permit_join for targeted IEEE {ieee} failed: {e}", exc_info=True)
+                self.pairing_expiration = 0
                 return {"success": False, "error": str(e)}
         else:
             self._permit_join_via = None
@@ -2161,6 +2164,7 @@ class ZigbeeService(
             except Exception as e:
                 # Add verbose logging instead of silently swallowing the error!
                 logger.error(f"permit_join for all devices failed: {e}", exc_info=True)
+                self.pairing_expiration = 0
                 return {"success": False, "error": str(e)}
 
     def set_switched(self, ieee: str, on: bool) -> Dict[str, Any]:

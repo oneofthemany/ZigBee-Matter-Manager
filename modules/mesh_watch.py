@@ -12,7 +12,9 @@ Limits are the form's (f-01ed9bc2 decisions).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import threading
 import time
 from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
@@ -33,6 +35,7 @@ RESCUE_MAX_PER_DAY = 6
 WEAK_PARENT_LQI = 60
 
 SOURCE = "mesh"
+REFUSED_FILE = "./data/rescue_refused.json"
 POLL_CONTROL = 0x0020
 # Neighbour-table relationship: what the neighbour is to the table's owner.
 REL_PARENT, REL_CHILD = 0, 1
@@ -154,6 +157,13 @@ class MeshWatch:
         self.silent: Dict[str, Dict[str, Any]] = {}
         self.rescue_starts: Dict[str, List[float]] = {}
         self.window: Optional[Dict[str, Any]] = None
+        # The window whose joining a router may still allow: outlives `window`
+        # when the user's own joining ends that early.
+        self.guard: Optional[Dict[str, Any]] = None
+        # Refused for good, since a leave request can fail and a device can
+        # announce itself late; only the user's own joining lets one in.
+        self.strangers: Set[str] = set()
+        self._save_lock = threading.Lock()
         self.rescues: deque = deque(maxlen=50)
 
     # ── plumbing ─────────────────────────────────────────────────────────
@@ -250,6 +260,26 @@ class MeshWatch:
                 self.lost[ieee] = {"since": a["ts"], "last_seen": seen}
             elif key == router_key(ieee):
                 self.silent[ieee] = {"since": a["ts"], "children": a["data"].get("children") or []}
+
+    def restore(self, saved: Dict[str, Any]) -> None:
+        """Take up what a previous run refused, and a window it left open.
+        Devices restored or joined before this rule was in place are removed."""
+        self.strangers = {str(i).lower() for i in saved.get("refused") or []}
+        until = float(saved.get("until") or 0)
+        if until > self._clock():
+            self.guard = {"ieee": None, "opening": False, "until": until,
+                          "known": self._known(), "refused": set()}
+        for ieee in self.strangers & set(self._devices()):
+            self._spawn(self.service._kick_banned_device(self._devices()[ieee].zigpy_dev))
+
+    def _keep(self) -> None:
+        def go():
+            # Read under the lock: the last write always holds the newest state.
+            with self._save_lock:
+                g = self.guard
+                self.service._save_json(REFUSED_FILE, {"refused": sorted(self.strangers),
+                                                       "until": g["until"] if g else 0})
+        self._off_loop(go)
 
     # ── tick ─────────────────────────────────────────────────────────────
 
@@ -496,9 +526,11 @@ class MeshWatch:
         if not targets or app is None:
             return False
         starts.append(now)
-        self.window = {"ieee": ieee, "start": now, "opening": True,
-                       "until": now + RESCUE_WINDOW_SEC + RESCUE_GRACE_SEC,
-                       "targets": targets, "known": set(self._devices()), "refused": set()}
+        self.window = self.guard = {
+            "ieee": ieee, "start": now, "opening": True,
+            "until": now + RESCUE_WINDOW_SEC + RESCUE_GRACE_SEC,
+            "targets": targets, "known": self._known(), "refused": set()}
+        self._keep()
         via = ", ".join(self._name(t) for t in targets)
         self._log("INFO", ieee, f"[{ieee}] ({self._name(ieee)}) rescue: joining open "
                   f"{RESCUE_WINDOW_SEC} s via {via}; only known devices may stay",
@@ -520,17 +552,43 @@ class MeshWatch:
         finally:
             w["until"] = self._clock() + RESCUE_WINDOW_SEC + RESCUE_GRACE_SEC
             w["opening"] = False
+            self._keep()
+
+    def _known(self) -> Set[str]:
+        """Ours: also what zigpy holds that ZMM could not load."""
+        app = getattr(self.service, "app", None)
+        held = {str(i) for i in (getattr(app, "devices", None) or {})}
+        return (set(self._devices()) | held) - self.strangers
 
     def refuses(self, ieee: str) -> bool:
-        """Ban rule: during a rescue window only devices known at its start may join."""
-        w = self.window
-        if w is None or ieee in w["known"] or not (w["opening"] or self._clock() < w["until"]):
+        """Ban rule: a device unknown when a rescue began may not join through
+        it, nor later, until the user opens joining."""
+        now = self._clock()
+        if self._user_joining(now):
             return False
-        if ieee not in w["refused"]:
-            w["refused"].add(ieee)
-            self._log("WARNING", ieee, f"[{ieee}] unknown device joined during the rescue window "
-                      f"for {self._name(w['ieee'])}: removed", mesh={"event": "rescue_refused"})
+        if ieee in self.strangers:
+            return True
+        g = self.guard
+        if g is None or ieee in g["known"] or not (g["opening"] or now < g["until"]):
+            return False
+        g["refused"].add(ieee)
+        self.strangers.add(ieee)
+        self._keep()
+        self._log("WARNING", ieee, f"[{ieee}] unknown device joined during a rescue window: refused. "
+                  "To add it, open joining and pair it again", mesh={"event": "rescue_refused"})
         return True
+
+    def joined(self, ieee: str) -> None:
+        """The radio let `ieee` in, which can be long before it announces itself:
+        judged now, by whose joining was open."""
+        if not self._user_joining(self._clock()):
+            self.refuses(ieee)
+            return
+        if self.guard is not None:
+            self.guard["known"].add(ieee)
+        if ieee in self.strangers:
+            self.strangers.discard(ieee)
+            self._keep()
 
     def _finish_window(self, now: float, why: Optional[str] = None) -> None:
         w = self.window
@@ -543,14 +601,15 @@ class MeshWatch:
         removed = sorted(w["refused"])
         text = f"[{ieee}] ({self._name(ieee)}) rescue ended" + (f" ({why})" if why else "") + f": {result}"
         if removed:
-            text += f"; {len(removed)} unknown device(s) removed"
+            text += f"; {len(removed)} unknown device(s) refused"
         self.rescues.append({"ieee": ieee, "name": self._name(ieee), "start": w["start"], "end": now,
                              "targets": w["targets"], "back": back, "removed": removed, "ended_by": why})
         self._log("INFO" if back else "WARNING", ieee, text,
                   mesh={"event": "rescue_result", "back": back, "removed": removed})
 
     def user_permit(self) -> None:
-        """The user opened or closed joining: their pairing wins over a rescue."""
+        """The user opened or closed joining: their pairing wins over a rescue.
+        `guard` stays, for the routers the rescue already opened."""
         self._finish_window(self._clock(), why="joining changed by the user")
 
 
@@ -571,7 +630,24 @@ def install(service, **kw) -> MeshWatch:
         _watch.resume(_open_alerts())
     except Exception as e:
         logger.warning(f"Open mesh alerts not taken up: {type(e).__name__}: {e}")
+    try:
+        _watch.restore(_saved_refusals())
+    except Exception as e:
+        logger.warning(f"Refused devices not taken up: {type(e).__name__}: {e}")
+    try:
+        # Rows from before the start are old news: they must not outrank a rejoin.
+        _watch._read_topology()
+    except Exception as e:
+        logger.debug(f"topology not read yet: {e}")
     return _watch
+
+
+def _saved_refusals() -> Dict[str, Any]:
+    try:
+        with open(REFUSED_FILE) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
 
 
 def _refuses(ieee: str) -> bool:
@@ -586,6 +662,11 @@ def heard(ieee: str) -> None:
 def note_parent(child: str, parent: Optional[str]) -> None:
     if _watch is not None:
         _watch.note_parent(child, parent)
+
+
+def joined(ieee: str) -> None:
+    if _watch is not None:
+        _watch.joined(ieee)
 
 
 def user_permit() -> None:

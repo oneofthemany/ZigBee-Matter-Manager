@@ -38,6 +38,7 @@ zmm_eq/target/
 /CLAUDE.md
 /tests/floor_plan/logs/zigbee_debug.log
 /data/presence_state.json
+/data/rescue_refused.json
 /tests/logs/zigbee_debug.log
 /tests/devices/logs/zigbee_debug.log
 /tests/power/logs/zigbee_debug.log

@@ -9,6 +9,7 @@
 
 import { state } from './state.js';
 import { UNKNOWN, expectedState, guessState, isOnAt, reading, show } from './device-readings.js';
+import { dropSlider, onSliderSettled, renderAround, sliderAttrs, sliderValue } from './slider-hold.js';
 
 const log = zmmLog('frames');
 
@@ -361,15 +362,17 @@ function setpointHtml(cell, epId) {
  * release — one command per gesture, not one per pixel, which is what keeps a
  * drag from flooding the radio.
  */
-function sliderHtml({ icon, min, max, value, rest = min, unit, label, css, onInputTarget, onChange }) {
+function sliderHtml({ id, tolerance = 2, icon, min, max, value, rest = min, unit, label, css, onInputTarget, onChange }) {
+    const key = `frame:${id}`;
+    const shown = sliderValue(key, value);
     return `
         <div class="cell-slider-row">
             <i class="fas ${icon}" aria-hidden="true"></i>
-            <input type="range" class="cell-slider" min="${min}" max="${max}" value="${value ?? rest}"
+            <input type="range" class="cell-slider" min="${min}" max="${max}" value="${shown ?? rest}" ${sliderAttrs(key, tolerance)}
                    aria-label="${esc(label)}" ${css ? `style="${css}"` : ''}
                    oninput="window.frameSliderInput(this, '${onInputTarget}', '${unit}')"
                    onchange="${onChange}">
-            <span class="cell-slider-value" data-slider-value="${onInputTarget}">${show(value, unit)}</span>
+            <span class="cell-slider-value" data-slider-value="${onInputTarget}">${show(shown, unit)}</span>
         </div>`;
 }
 
@@ -388,6 +391,7 @@ function endpointControlsHtml(cell, ep, showLabel) {
 
     if (f.includes('brightness')) {
         rows += sliderHtml({
+            id: `${cell.ieee}|bri|${epId}`,
             icon: 'fa-sun', min: 0, max: 100, value: brightnessOf(cell, epId), unit: '%',
             label: 'Brightness', onInputTarget: `bri-${key}`,
             onChange: `window.frameCommand('${ieee}', 'brightness', this.value, ${epId})`,
@@ -396,6 +400,7 @@ function endpointControlsHtml(cell, ep, showLabel) {
 
     if (f.includes('color_temp')) {
         rows += sliderHtml({
+            id: `${cell.ieee}|ct|${epId}`, tolerance: 100,
             icon: 'fa-temperature-half', min: CT_MIN_K, max: CT_MAX_K, value: colorTempKelvinOf(cell, epId), rest: CT_REST_K, unit: 'K',
             label: 'Colour temperature', onInputTarget: `ct-${key}`,
             css: 'background: linear-gradient(to right, #ffae00, #ffead1, #fff, #d1eaff, #99ccff);',
@@ -405,6 +410,7 @@ function endpointControlsHtml(cell, ep, showLabel) {
 
     if (f.includes('position')) {
         rows += sliderHtml({
+            id: `${cell.ieee}|pos|${epId}`,
             icon: 'fa-arrows-up-down', min: 0, max: 100, value: positionOf(cell), unit: '%',
             label: 'Position', onInputTarget: `pos-${key}`,
             onChange: `window.frameCommand('${ieee}', 'position', this.value, ${epId})`,
@@ -479,6 +485,7 @@ function groupControlsHtml(cell) {
 
     if (f.includes('brightness')) {
         rows += sliderHtml({
+            id: `${key}|bri`,
             icon: 'fa-sun', min: 0, max: 100, value: groupBrightnessPct(cell), unit: '%',
             label: 'Brightness', onInputTarget: `bri-${key}`,
             onChange: `window.frameGroupCommand(${gid}, 'brightness', this.value)`,
@@ -487,6 +494,7 @@ function groupControlsHtml(cell) {
 
     if (f.includes('color_temp')) {
         rows += sliderHtml({
+            id: `${key}|ct`, tolerance: 100,
             icon: 'fa-temperature-half', min: CT_MIN_K, max: CT_MAX_K, value: groupColorTempKelvin(cell), rest: CT_REST_K, unit: 'K',
             label: 'Colour temperature', onInputTarget: `ct-${key}`,
             css: 'background: linear-gradient(to right, #ffae00, #ffead1, #fff, #d1eaff, #99ccff);',
@@ -496,6 +504,7 @@ function groupControlsHtml(cell) {
 
     if (f.includes('position')) {
         rows += sliderHtml({
+            id: `${key}|pos`,
             icon: 'fa-arrows-up-down', min: 0, max: 100, value: groupPositionPct(cell), unit: '%',
             label: 'Position', onInputTarget: `pos-${key}`,
             onChange: `window.frameGroupCommand(${gid}, 'position', this.value)`,
@@ -753,7 +762,7 @@ export function renderFrame() {
             }).join('')}
         </div>` : '';
 
-    grid.innerHTML = visibilityBannerHtml() + tabBar + shown.map(g => `
+    redrawDue = !renderAround(grid, visibilityBannerHtml() + tabBar + shown.map(g => `
         <section class="frame-group" data-group="${esc(g.key)}">
             <div class="frame-group-head">
                 <h6 class="frame-group-title">${esc(g.label)}</h6>
@@ -763,7 +772,7 @@ export function renderFrame() {
                 ${g.cells.map(cellHtml).join('')}
             </div>
         </section>
-    `).join('');
+    `).join(''));
 }
 
 /** Says what the eyes on the cells are for, and how to leave the mode. */
@@ -783,75 +792,21 @@ export function setFrameTab(id) {
     renderFrame();
 }
 
-/**
- * The cell whose slider is currently under a finger, if any.
- *
- * A range input on a touch screen never takes focus, so focus alone can't tell
- * us a drag is in progress — a websocket update arriving mid-drag would rebuild
- * the cell and snatch the slider away. Tracking the pointer covers both.
- */
-let draggingCell = null;
+/** A whole-frame redraw that had to wait for the slider in use. */
+let redrawDue = false;
 
-/**
- * How long a cell stays untouched after its slider was last moved or released.
- *
- * Same figure as the control modal's INTERACTION_DEBOUNCE_MS, for the same
- * reason: letting go fires `change`, the optimistic update and then a run of
- * websocket echoes as the device ramps to the new level. Rebuilding the cell on
- * each of those swaps the slider for a new one at whatever value the cache held
- * at that instant, which reads as the thumb jumping about. Holding the cell
- * still and rebuilding it once, from the settled state, doesn't.
- */
-const SLIDER_HOLD_MS = 2000;
+const COVER_BUTTONS = ['open', 'close', 'stop'];
 
-/** Held cells by key, each with the timer that releases it. */
-const heldCells = new Map();
-
-function cellKey(cellEl) {
-    return cellEl.dataset.groupId ? `g:${cellEl.dataset.groupId}` : `d:${cellEl.dataset.ieee}`;
+/** Redraw the cell a slider key belongs to; a group's id is `g<id>`. */
+function redrawSlider(key) {
+    if (redrawDue) { renderFrame(); return; }
+    const id = key.slice('frame:'.length).split('|')[0];
+    const group = frame?.groups.flatMap(g => g.cells).find(c => c.is_group && `g${c.group_id}` === id);
+    if (!group) framesHandleDeviceUpdate(id);
+    else if (group.members?.length) framesHandleDeviceUpdate(group.members[0]);
 }
 
-/** Start, or restart, a cell's hold. */
-function holdCell(cellEl) {
-    if (!cellEl) return;
-    const key = cellKey(cellEl);
-    clearTimeout(heldCells.get(key));
-    heldCells.set(key, setTimeout(() => releaseCell(key), SLIDER_HOLD_MS));
-}
-
-/** The hold ran out: catch the cell up with everything it sat out. */
-function releaseCell(key) {
-    heldCells.delete(key);
-    if (!frame) return;
-    const id = key.slice(2);
-    if (key.startsWith('d:')) {
-        framesHandleDeviceUpdate(id);
-        return;
-    }
-    const gc = frame.groups.flatMap(g => g.cells).find(c => c.is_group && String(c.group_id) === id);
-    if (gc?.members?.length) framesHandleDeviceUpdate(gc.members[0]);
-}
-
-function markDragging(el) {
-    draggingCell = el.closest('.frame-cell');
-    holdCell(draggingCell);
-}
-
-function endDragging() {
-    // The hold runs from the release, not from the last movement, so a thumb
-    // held still for a while is as protected as one that just stopped.
-    holdCell(draggingCell);
-    draggingCell = null;
-}
-
-/** Don't yank a slider out from under a finger, mid-drag or just after it. */
-function sliderBeingDragged(el) {
-    if (draggingCell && el.contains(draggingCell)) return true;
-    if (el === draggingCell) return true;
-    if (heldCells.has(cellKey(el))) return true;
-    return el.contains(document.activeElement) &&
-        document.activeElement.matches('input[type="range"]');
-}
+onSliderSettled('frame:', redrawSlider);
 
 /** Re-render only the cells for one device. Called on every websocket update. */
 export function framesHandleDeviceUpdate(ieee) {
@@ -863,12 +818,10 @@ export function framesHandleDeviceUpdate(ieee) {
         const dev = devOf(cell);
         if (dev) cell.available = !!dev.available;
         for (const el of document.querySelectorAll(`.frame-cell[data-ieee="${CSS.escape(ieee)}"]`)) {
-            // Classes are safe to flip under a finger; only the rebuild isn't.
             el.classList.toggle('is-offline', !cell.available);
             el.classList.toggle('is-hidden', !!cell.hidden);
             el.classList.toggle('is-active', cellIsActive(cell));
-            if (sliderBeingDragged(el)) continue;
-            el.innerHTML = cellInnerHtml(cell);
+            renderAround(el, cellInnerHtml(cell));
         }
     }
 
@@ -878,8 +831,7 @@ export function framesHandleDeviceUpdate(ieee) {
     for (const gc of allCells.filter(c => c.is_group && c.members?.includes(ieee))) {
         for (const el of document.querySelectorAll(`.frame-cell[data-group-id="${CSS.escape(String(gc.group_id))}"]`)) {
             el.classList.toggle('is-active', cellIsActive(gc));
-            if (sliderBeingDragged(el)) continue;
-            el.innerHTML = cellInnerHtml(gc);
+            renderAround(el, cellInnerHtml(gc));
         }
     }
 }
@@ -1351,12 +1303,18 @@ export async function frameCommand(ieee, command, value = null, endpoint = null)
     const on = command === 'toggle' ? isOn({ ieee }, endpoint || undefined) : undefined;
     const cmd = on === undefined ? command : on ? 'off' : 'on';
 
+    if (COVER_BUTTONS.includes(cmd)) {
+        dropSlider(`frame:${ieee}|pos`);
+        framesHandleDeviceUpdate(ieee);
+    }
     const guess = applyOptimistic(ieee, cmd, v, endpoint);
     const res = await window.sendCommand(ieee, cmd, v, endpoint);
     // A transport that reports nothing can't be second-guessed; leave the
     // optimistic value up and let the websocket correct it.
-    if (res && res.success === false) guess.undo();
-    else guess.keep();
+    if (res && res.success === false) {
+        dropSlider(`frame:${ieee}|`);
+        guess.undo();
+    } else guess.keep();
     framesHandleDeviceUpdate(ieee);
 }
 
@@ -1382,7 +1340,6 @@ export function frameSetpoint(ieee, delta, endpoint = null) {
  * pixel — so this is what makes the drag feel connected to anything.
  */
 export function frameSliderInput(el, target, unit) {
-    markDragging(el);
     const out = el.parentElement?.querySelector(`[data-slider-value="${target}"]`);
     if (out) out.textContent = `${el.value}${unit}`;
 }
@@ -1407,6 +1364,10 @@ export async function frameGroupCommand(groupId, action, value = null) {
         case 'position': body = { position: 100 - Number(value) }; break;
         default: return;
     }
+    if (COVER_BUTTONS.includes(action)) {
+        dropSlider(`frame:g${groupId}|pos`);
+        redrawSlider(`frame:g${groupId}|pos`);
+    }
 
     try {
         const res = await fetch(`/api/groups/${groupId}/control`, {
@@ -1418,6 +1379,8 @@ export async function frameGroupCommand(groupId, action, value = null) {
         if (data.error) throw new Error(data.error);
     } catch (e) {
         window.toast.error('Group command failed: ' + e.message);
+        dropSlider(`frame:g${groupId}|`);
+        redrawSlider(`frame:g${groupId}|`);
     }
 }
 
@@ -1519,14 +1482,6 @@ export function initFrames() {
     document.getElementById('framesDelete')?.addEventListener('click', () => deleteCurrentFrame());
     document.getElementById('framesRefresh')?.addEventListener('click', () => loadFrame());
     document.getElementById('framesVisibility')?.addEventListener('click', () => frameToggleVisibilityEdit());
-
-    // Delegated because cells are rebuilt on every state change; the listener
-    // has to outlive the elements it guards.
-    document.addEventListener('pointerdown', e => {
-        if (e.target.matches?.('.cell-slider')) markDragging(e.target);
-    });
-    document.addEventListener('pointerup', endDragging);
-    document.addEventListener('pointercancel', endDragging);
 
     syncSelect();
 }

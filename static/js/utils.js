@@ -2,6 +2,9 @@
  * Utility Functions
  * General-purpose helpers used across the application
  */
+
+import { holdSlider } from './slider-hold.js';
+
 const log = zmmLog('utils');
 
 /** Escape for HTML text and quoted attributes; names and models come from devices. */
@@ -224,25 +227,8 @@ window.hexToHS = function(hex) {
     return { h: Math.round(h * 360), s: Math.round(s * 100) };
 };
 
-// Interaction debounce for color controls (prevents modal refresh during use)
-let colorInteractionTimeout = null;
-function setColorInteractionActive() {
-    // Use the shared state if available, otherwise create local flag
-    if (window.state) {
-        window.state.controlInteractionActive = true;
-    }
-    if (colorInteractionTimeout) clearTimeout(colorInteractionTimeout);
-    colorInteractionTimeout = setTimeout(() => {
-        if (window.state) {
-            window.state.controlInteractionActive = false;
-        }
-    }, 1000); // Longer timeout for color picking
-}
-
 // Send color from picker (converts hex to HS)
 window.sendColorFromPicker = function(ieee, hexColor, epId) {
-    setColorInteractionActive();
-
     const hs = window.hexToHS(hexColor);
 
     // Optimistic UI update - update saturation slider to match picked color
@@ -250,6 +236,7 @@ window.sendColorFromPicker = function(ieee, hexColor, epId) {
     if (satSlider) {
         satSlider.value = hs.s;
     }
+    holdSlider(`dev:${ieee}:sat:${epId}`, hs.s, 2);
 
     // Send command
     window.sendCommand(ieee, 'hs_color', [hs.h, hs.s], epId);
@@ -257,8 +244,6 @@ window.sendColorFromPicker = function(ieee, hexColor, epId) {
 
 // Send HS color command
 window.sendHSColor = function(ieee, hue, sat, epId) {
-    setColorInteractionActive();
-
     // Get current values if one is null
     if (hue === null || hue === undefined) {
         const picker = document.getElementById(`colorPicker_${ieee}_${epId}`);

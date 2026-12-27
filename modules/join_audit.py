@@ -65,6 +65,7 @@ def record(service, app, nwk, ieee, status, decision, parent_nwk) -> Dict[str, A
     if ev["kind"] != "leave" and not ev["denied"]:
         from modules import mesh_watch
         mesh_watch.note_parent(ev["ieee"], ev["parent_ieee"])
+        mesh_watch.joined(ev["ieee"])
     names = getattr(service, "friendly_names", None) or {}
     text = message(ev, lambda i: names.get(i) if i else None)
     level = "WARNING" if ev["denied"] else "INFO"

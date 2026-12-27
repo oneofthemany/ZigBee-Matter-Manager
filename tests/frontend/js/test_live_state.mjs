@@ -51,13 +51,12 @@ globalThis.localStorage = globalThis.sessionStorage;
 
 const docEvents = {};
 let els = {};
-let slider = null;
 globalThis.document = {
   hidden: false,
   addEventListener(type, fn) { (docEvents[type] ??= []).push(fn); },
-  querySelector: q => (q.includes('range') ? slider : null), querySelectorAll: () => [],
+  querySelector: () => null, querySelectorAll: () => [],
   getElementById: id => els[id] ?? null,
-  createElement: () => ({ style: {}, classList: { add() {}, remove() {} }, set textContent(v) { this.innerHTML = String(v); }, appendChild() {} }),
+  createElement: () => ({ content: { querySelectorAll: () => [] }, style: {}, classList: { add() {}, remove() {} }, set textContent(v) { this.innerHTML = String(v); }, appendChild() {} }),
 };
 const setHidden = h => { document.hidden = h; for (const f of docEvents.visibilitychange || []) f(); };
 
@@ -149,8 +148,11 @@ const dev = on => ({ ieee: 'aa', type: 'Router', friendly_name: 'Lamp', manufact
   capabilities: [{ id: 1, inputs: [{ id: 6, name: 'on_off' }, { id: 8, name: 'level' }], outputs: [] }],
   state: { on, state: on ? 'ON' : 'OFF', brightness: 40 }, available: true });
 let draws = [];
-const control = { set innerHTML(v) { draws.push(v); }, get innerHTML() { return draws.at(-1) ?? ''; } };
+const control = { contains: el => el === slider, set innerHTML(v) { draws.push(v); }, get innerHTML() { return draws.at(-1) ?? ''; } };
 let shown = true;
+const slider = { value: '40', dataset: { sliderKey: 'dev:aa:bri:1', sliderTolerance: '2' }, isConnected: true, parentNode: control,
+  tagName: 'INPUT', matches: q => q === 'input[type="range"]', dispatchEvent() {} };
+const press = type => { for (const f of docEvents[type] || []) f({ type, target: slider, pointerId: 1, button: 0 }); };
 els = { 'tab-control': control, capModal: { classList: { contains: () => shown } } };
 const refetch = async d => { payload = [d]; await fetchAllDevices(); };
 
@@ -163,10 +165,24 @@ check('and so are the modals that listen for updates', winEvents.some(e => e.typ
 draws = [];
 await refetch(dev(true));
 check('nothing is redrawn when nothing changed', draws.length === 0, draws.length);
-state.controlInteractionActive = true; slider = {};
+press('pointerdown');
 await refetch(dev(false));
 check('a slider being held is left alone', draws.length === 0, draws.length);
-state.controlInteractionActive = false; slider = null;
+press('pointercancel');
+check('and let go of, catches up', draws.length === 1, draws.length);
+
+// The real Control tab: the value drawn in the slider and its label.
+const drawn = () => { const m = control.innerHTML.match(/Brightness: (\d+)%<[^]*?value="(\d+)"[^>]*data-slider-key="dev:aa:bri:1"/); return m && m[1] === m[2] ? +m[1] : control.innerHTML.slice(0, 300); };
+const report = brightness => { handleDeviceUpdate({ ieee: 'aa', data: { brightness, brightness_1: brightness } }); return drawn(); };
+report(10);
+press('pointerdown'); slider.value = '90'; press('pointerup'); press('change');
+const seen = [90, 12, 25, 47, 70, 89].map(report);
+check('a fast drag from 10 to 90 never runs backwards as the device ramps', seen.join() === '90,90,90,90,90,89', seen);
+check('then follows the device', report(40) === 40, drawn());
+press('pointerdown'); slider.value = '80'; press('pointerup'); press('change');
+report(41); advance(5000);
+check('a device that never gets there shows its real value, with no update needed', drawn() === 41, drawn());
+timers.clear(); draws = [];
 shown = false;
 await refetch(dev(true));
 check('a closed modal is not drawn', draws.length === 0, draws.length);

@@ -132,10 +132,11 @@ The unsuffixed `on` / `state` keys are only written for endpoint 1, matching
 gang 1's toggle.
 
 Sliders send on `change`, not `input`: one command per gesture rather than one
-per pixel. The value beside the slider tracks the finger in the meantime. A
-range input never takes focus on a touch screen, so a drag is tracked by pointer
-(`draggingCell`) as well as by focus — without that, a websocket update arriving
-mid-drag rebuilds the cell and snatches the slider away.
+per pixel. The value beside the slider tracks the finger in the meantime. An
+update arriving mid-drag redraws the cell around the slider and leaves the slider
+itself alone. After release it stays at the chosen value while the device reports
+its way there, and shows the device's real value if the device stops getting
+closer for 5 s (`slider-hold.js`).
 
 `state.deviceCache` is the state source for a cell. On the dashboard it is
 seeded from the `/api/devices` payload (`devices.js:cacheDevices`), *not* while

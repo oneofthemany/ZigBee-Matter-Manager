@@ -177,6 +177,35 @@ one (from an older worker) is not trusted. Hashes are of content, not mtime,
 because a deploy unpacks every file with a fresh mtime. Files are deliberately
 not bundled: a bundle would make any one-line patch a full re-download.
 
+### Live sliders — `static/js/slider-hold.js`
+
+A slider sends one command, on release. The device then reports every level it
+passes through on the way there, and the page redraws on each report, so a
+slider drawn straight from state runs back to the old value and forward again.
+Every slider that shows live state goes through this module instead:
+
+| Call | What it is for |
+|---|---|
+| `sliderValue(key, reported)` | The value to draw, in the slider and its label: the chosen one while it is held or on its way, else the reported one |
+| `sliderAttrs(key, tolerance)` | Marks the `<input>`, so the module's own listeners can follow it |
+| `renderAround(container, html)` | `innerHTML =` that keeps a slider in use as the same element: detaching a range ends its drag |
+| `holdSlider`, `dropSlider` | A value set some other way; a command that failed or was replaced |
+| `onSliderSettled(prefix, redraw)` | Redraw when a slider lets go and no update is due |
+
+A released slider follows the device again once a report lands within its
+tolerance (2 %, or 100 K for colour temperature, which covers the rounding to
+0-254 and whole mireds). The page's own guess and the hub's echo match at once,
+before the device has moved, so a match only counts after a report that didn't.
+If the device stops getting closer for 5 s the slider shows where it really is;
+each closer report restarts that limit, because a blind can travel for a minute.
+
+Keys name what the slider controls (`dev:<ieee>:bri:<endpoint>`), not the
+element, since a redraw replaces it.
+
+In the device window a vertical swipe that starts on a slider scrolls the window
+and puts the slider back. A tab with a field being filled in is not redrawn; it
+catches up when the edit ends.
+
 ### Lazy tabs — `static/js/tab-loader.js`
 
 `main.js` is the page's only module entry point. A tab's module is imported

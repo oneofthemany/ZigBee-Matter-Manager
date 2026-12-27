@@ -15,7 +15,6 @@ export const state = {
     pairingInterval: null,
     deviceFilter: null,
     statusFilter: 'all',  // 'all' | 'online' | 'offline'
-    controlInteractionActive: false,  // Prevents modal refresh during slider/picker interaction
     heatingManaged: { enabled: false, ieees: new Set() }  // IEEEs managed by heating controller
 };
 window._getDeviceState = function(ieee) {

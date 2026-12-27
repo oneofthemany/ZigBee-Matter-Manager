@@ -567,6 +567,12 @@ input[type="range"] {
     touch-action: none;
 }
 
+/* The device window scrolls: a vertical swipe that starts on a slider is a
+   scroll. slider-hold.js puts the slider back. */
+#capModalBody .form-range {
+    touch-action: pan-y;
+}
+
 .modal {
     overscroll-behavior: contain;
 }

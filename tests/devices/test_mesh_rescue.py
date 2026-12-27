@@ -22,6 +22,7 @@ S1, S2, S3 = SENSOR, SENSOR2, CHATTY
 R1, R2 = ROUTER, "bb:00:00:00:00:00:00:02"
 UP = 48 * H     # the hub has long been listening, unless a test says otherwise
 STRANGER = "ee:00:00:00:00:00:00:99"
+LATE = "ee:00:00:00:00:00:00:97"
 
 
 class Dev(_Dev):
@@ -61,6 +62,8 @@ def _world(slow=0):
     svc.app = App({R1: [_nb(S1, 1, 40), _nb(S2, 1, 120), _nb(R2, 2, 200)],
                    R2: [_nb(R1, 2, 190), _nb(S3, 1, 150)]}, clock, slow)
     svc.pairing_expiration = 0
+    files = {}
+    svc._save_json = lambda path, data: files.__setitem__(path, dict(data))
     svc.ban_manager = DeviceBanManager(str(Path(tempfile.mkdtemp()) / "banned.json"))
     w, alerts, resolved = _watch(svc, clock)
     w.started -= UP
@@ -71,7 +74,7 @@ def _world(slow=0):
     def drain():
         while spawned:
             asyncio.run(spawned.pop(0))
-    return NS(clock=clock, svc=svc, w=w, alerts=alerts, resolved=resolved, drain=drain)
+    return NS(clock=clock, svc=svc, files=files, w=w, alerts=alerts, resolved=resolved, drain=drain)
 
 
 def _said(x, text):
@@ -180,7 +183,13 @@ def _rescues(c: Checker):
     clock.t += 126
     w.tick()
     c.check("it closes", w.window is None)
-    c.check("and the stranger may join another day", not svc.ban_manager.is_banned(STRANGER))
+    c.check("the stranger stays refused, in case it never left", svc.ban_manager.is_banned(STRANGER))
+    c.check("one that was never seen is not", not svc.ban_manager.is_banned(LATE))
+    svc.pairing_expiration = clock.t + 60
+    c.check("until the user opens joining", not svc.ban_manager.is_banned(STRANGER))
+    w.joined(STRANGER)
+    svc.pairing_expiration = 0
+    c.check("and once let in that way it stays welcome", not svc.ban_manager.is_banned(STRANGER))
     r = w.rescues[-1]
     c.check("the result is kept: back, one removed", r["back"] and r["removed"] == [STRANGER], r)
     c.check("and logged", _said(x, "rescue ended: back on the mesh; 1 unknown"), svc.out)
@@ -199,7 +208,7 @@ def _rescues(c: Checker):
     c.check("refused in the last router's last second", x.svc.ban_manager.is_banned("ee:00:00:00:00:00:00:98"))
     x.clock.t += mw.RESCUE_GRACE_SEC + 1
     x.w.tick()
-    c.check("then the window ends", x.w.window is None and not x.svc.ban_manager.is_banned(STRANGER))
+    c.check("then the window ends", x.w.window is None and not x.svc.ban_manager.is_banned(LATE))
 
     c.section("h7: where it opens")
     x = _world()
@@ -236,12 +245,128 @@ def _rescues(c: Checker):
     x.svc.pairing_expiration = x.clock.t + 200
     c.check("no rescue while they have joining open", not _rescue(x, S1))
     x.svc.pairing_expiration = 0
-    x.svc.app.after = x.w.user_permit   # they press Pair while the first request is out
+
+    def pair():     # they press Pair while the first request is out
+        x.w.user_permit()
+        x.svc.pairing_expiration = x.clock.t + 60
+    x.svc.app.after = pair
     x.w._maybe_rescue(S1, x.clock.t)
     x.drain()
     c.check("theirs ends the window", x.w.window is None and x.w.rescues[-1]["ended_by"], x.w.rescues)
     c.check("and no further router is opened", len(x.svc.app.permits) == 1, x.svc.app.permits)
     c.check("what they pair is not refused", not x.svc.ban_manager.is_banned(STRANGER))
+
+
+def _strangers(c: Checker):
+    from core.banning import BanningMixin
+    from core.lifecycle import DeviceLifecycleMixin
+    from core.service import ZigbeeService
+
+    def opened(slow=0):
+        x = _world(slow)
+        x.w.tick()
+        _lose(x, S1)
+        x.w._maybe_rescue(S1, x.clock.t)
+        x.drain()
+        return x
+
+    def audit(x, ieee, decision="USE_PRECONFIGURED_KEY"):
+        app = NS(get_device=lambda nwk=None: NS(ieee=R2))
+        was, mw._watch = mw._watch, x.w
+        try:
+            join_audit.record(x.svc, app, 0x1234, ieee, "STANDARD_SECURITY_UNSECURED_JOIN", decision, 0xA1FA)
+        finally:
+            mw._watch = was
+
+    c.section("h7: let in by the radio during a rescue, announced after it")
+    x = opened()
+    audit(x, STRANGER)
+    audit(x, LATE, "DENY_JOIN")
+    x.clock.t += 600
+    x.w.tick()
+    banned = x.svc.ban_manager.is_banned
+    c.check("is refused", banned(STRANGER) and x.w.rescues[-1]["removed"] == [STRANGER], x.w.rescues)
+    c.check("one the radio itself denied is not held against it", not banned(LATE))
+    audit(x, S1)
+    c.check("a known device is never one", not banned(S1) and S1 not in x.w.strangers)
+
+    c.section("h7: the user's joining does not drop the guard")
+    for how in ("closes", "opens"):
+        x = opened()
+        banned = x.svc.ban_manager.is_banned
+        x.w.user_permit()
+        if how == "opens":
+            x.svc.pairing_expiration = x.clock.t + 30
+            audit(x, LATE)
+            c.check("what they pair is let in", not banned(LATE))
+            x.clock.t += 31
+            c.check("and may still announce itself after", not banned(LATE))
+        c.check(f"user {how} joining: a router the rescue opened admits no stranger", banned(STRANGER))
+    x.clock.t += 200
+    c.check("until its time is up", not banned("ee:00:00:00:00:00:00:96"))
+
+    c.section("h7: across a restart")
+    x = opened()
+    banned = x.svc.ban_manager.is_banned
+    banned(STRANGER)
+    saved = x.files[mw.REFUSED_FILE]
+    c.check("the refusal and the open window are saved", saved["refused"] == [STRANGER] and saved["until"] > x.clock.t, saved)
+    y = _world()
+    y.clock.t = x.clock.t
+    y.svc.devices[STRANGER] = Dev(STRANGER, seen=y.clock.t)
+    y.svc.devices[STRANGER].zigpy_dev = NS(ieee=STRANGER)
+    kicked = []
+
+    async def kick(dev):
+        kicked.append(dev.ieee)
+    y.svc._kick_banned_device = kick
+    y.w.restore(saved)
+    y.drain()
+    c.check("one loaded before the rule was there is removed, and only it", kicked == [STRANGER], kicked)
+    c.check("it is still refused", y.svc.ban_manager.is_banned(STRANGER))
+    c.check("so is a new one while the old window lasts", y.svc.ban_manager.is_banned(LATE))
+    c.check("known devices are not", not any(y.svc.ban_manager.is_banned(i) for i in (S1, S2, S3, R1, R2)))
+
+    c.section("h7: in the service")
+    x = opened()
+
+    class Svc(DeviceLifecycleMixin, BanningMixin):
+        devices, app = {}, NS(devices={})
+        ban_manager = x.svc.ban_manager
+        _emit_sync = staticmethod(lambda *a: None)
+    svc, asked = Svc(), []
+
+    async def leave(**kw):
+        asked.append(kw)
+        return [0x84]
+    dev = NS(ieee=STRANGER, zdo=NS(leave=leave), manufacturer=None, model=None)
+
+    async def both():
+        svc.device_joined(dev)
+        svc.device_initialized(dev)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+    was, mw._watch = mw._watch, x.w
+    try:
+        asyncio.run(both())
+        c.check("neither joining nor finishing its interview adds it", svc.devices == {} and len(asked) == 2, (svc.devices, asked))
+        x.clock.t += 600
+        x.w.tick()
+        asyncio.run(both())
+        c.check("nor later, when it would not leave", svc.devices == {} and len(asked) == 4, (svc.devices, asked))
+        z = opened()
+        mw._watch = z.w
+        out = asyncio.run(ZigbeeService.permit_join(z.svc, 60, "no:such"))
+        c.check("joining through an unknown router fails and leaves the rescue alone",
+                not out["success"] and z.w.window is not None and not z.svc.pairing_expiration, out)
+
+        async def broken(seconds, node=None):
+            raise RuntimeError("radio")
+        z.svc.app.permit = broken
+        asyncio.run(ZigbeeService.permit_join(z.svc, 60))
+        c.check("joining that could not be opened lets no stranger in", z.svc.ban_manager.is_banned(STRANGER))
+    finally:
+        mw._watch = was
 
 
 def _startup(c: Checker):
@@ -334,6 +459,7 @@ def run() -> Checker:
     _routers(c)
     _weak(c)
     _rescues(c)
+    _strangers(c)
     _startup(c)
     _wiring(c)
     return c

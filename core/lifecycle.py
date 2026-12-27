@@ -33,6 +33,10 @@ class DeviceLifecycleMixin:
             asyncio.create_task(self._kick_banned_device(device))
             return
 
+        # Radios without a join audit report a join only here.
+        from modules import mesh_watch
+        mesh_watch.joined(ieee)
+
         if ieee in self.devices:
             # zigpy re-fires device_joined when a device retransmits its join
             # request — normal network chatter. Kept at warning: error() would trip
@@ -158,6 +162,11 @@ class DeviceLifecycleMixin:
     def device_initialized(self, device: zigpy.device.Device):
         """Called when a device is fully initialised."""
         ieee = str(device.ieee)
+        # zigpy interviews a refused device that is still leaving, and says so here only.
+        if getattr(self, 'ban_manager', None) and self.ban_manager.is_banned(ieee):
+            logger.warning(f"[{ieee}] refused device finished its interview: removing it")
+            asyncio.create_task(self._kick_banned_device(device))
+            return
         logger.info(f"Device initialised: {ieee}")
 
         if not hasattr(self, 'state_cache'):
