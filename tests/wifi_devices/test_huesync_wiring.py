@@ -6,10 +6,12 @@ devices in Frames and chambers through their real routes, and the image build.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 from harness import REPO, Checker
 
@@ -42,6 +44,17 @@ def _hubs(tmp: Path):
 
 def _without_wheel(c: Checker, tmp: Path) -> None:
     c.section("without the Rust wheel")
+    real = sys.modules.get("zmm_huesync")
+    sys.modules["zmm_huesync"] = ModuleType("zmm_huesync")
+    try:
+        spec = importlib.util.spec_from_file_location("huesync_bare", H.__file__)
+        bare = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bare)
+        c.check("the crate's source folder isn't taken for the wheel", bare.zmm_huesync is None)
+    finally:
+        sys.modules.pop("zmm_huesync")
+        if real:
+            sys.modules["zmm_huesync"] = real
     path = tmp / "none.json"
     path.write_text('{"enabled": true, "devices": [{"id": "box", "name": "Box", "host": "10.0.0.9", "port": 443}]}')
     hub = H.HueSyncHub(path=path)

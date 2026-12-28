@@ -15,7 +15,8 @@ from modules.lan_devices import LanDevice, LanDeviceHub, check_host, slug
 
 try:
     import zmm_huesync
-except ImportError:
+    zmm_huesync.SyncBox     # without the wheel, the crate's source folder imports as an empty package
+except (ImportError, AttributeError):
     zmm_huesync = None
 
 logger = logging.getLogger("huesync")
