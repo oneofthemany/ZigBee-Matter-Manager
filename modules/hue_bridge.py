@@ -37,6 +37,7 @@ REST_S = 2.0
 CHECK_EVERY_S = 10.0
 ZONES_EVERY_S = 60.0                       # a strip that lost power forgets its zones, and may not say so
 PING_SYNCING_S, PING_IDLE_S = 10.0, 60.0
+CERT_FORM = 2           # raised when bridge_identity's certificate changes shape
 SWITCH_S = 60.0
 WATCH_S = 2.0
 # Seven zones on the 55-inch strip, as the Hue app placed them: (x, z), up, across and down.
@@ -248,15 +249,24 @@ class HueBridge:
     def _keys(self) -> Dict[str, str]:
         return secrets_file.read_section(SECTION, self._secrets)
 
+    def _identity(self):
+        # In capitals, as a real bridge's certificate and as the box is told it.
+        return zmm_huesync.bridge_identity(self.cfg["bridge_id"].upper())
+
     def _own_keys(self) -> Dict[str, str]:
         keys = self._keys()
         if not keys.get("username"):
             self.cfg["bridge_id"] = own_bridge_id(self._ip())
             self.cfg["app_id"] = str(uuid.uuid4())
-            cert, key = zmm_huesync.bridge_identity(self.cfg["bridge_id"])
-            keys = {**keys, "username": secrets.token_urlsafe(30), "client_key": secrets.token_hex(16), "cert": cert, "key": key}
+            cert, key = self._identity()
+            keys = {**keys, "username": secrets.token_urlsafe(30), "client_key": secrets.token_hex(16), "cert": cert, "key": key,
+                    "cert_form": CERT_FORM}
             secrets_file.write_section(SECTION, keys, self._secrets)
             self._save()
+        elif keys.get("cert_form") != CERT_FORM:        # saved in a shape the box refuses
+            cert, key = self._identity()
+            keys = {**keys, "cert": cert, "key": key, "cert_form": CERT_FORM}
+            secrets_file.write_section(SECTION, keys, self._secrets)
         return keys
 
     # The box

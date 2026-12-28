@@ -111,8 +111,9 @@ lights are not covered.
 2. With the Hue bridge plugged in, open **Settings → APIs → Hue Sync** and press **Save the way
    back**, then the round button on the bridge. ZMM asks the bridge for a key of its own and
    signs in with it. The box won't be moved without it.
-3. Press **Move the box to ZMM**. A box that doesn't accept ZMM within a minute is put back on
-   the Hue bridge, and the page says why.
+3. Leave the Hue bridge plugged in and press **Move the box to ZMM**. A box that doesn't accept
+   ZMM within a minute is put back on the Hue bridge, and the page says why. ZMM's certificate is
+   laid out like a real bridge's, with ZMM's own id in capitals, but ZMM signs it itself.
 4. Switch **Light sync** on.
 
 **Move the box back to the Hue bridge** moves only the box, as does ZMM when it puts the box back

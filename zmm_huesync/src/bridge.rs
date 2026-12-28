@@ -16,10 +16,10 @@ use openssl::ec::{EcGroup, EcKey};
 use openssl::error::ErrorStack;
 use openssl::hash::MessageDigest;
 use openssl::nid::Nid;
-use openssl::pkey::PKey;
+use openssl::pkey::{PKey, Private};
 use openssl::ssl::{ErrorCode, HandshakeError, Ssl, SslContext, SslMethod, SslStream};
 use openssl::x509::extension::{AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, KeyUsage, SubjectKeyIdentifier};
-use openssl::x509::{X509NameBuilder, X509};
+use openssl::x509::{X509NameBuilder, X509NameRef, X509Ref, X509};
 use serde_json::{json, Value};
 
 use crate::colour::{self, Zone};
@@ -86,24 +86,33 @@ pub fn identity(bridge_id: &str) -> Result<(String, String), ErrorStack> {
     name.append_entry_by_text("O", "Philips Hue")?;
     name.append_entry_by_text("CN", bridge_id)?;
     let name = name.build();
+    // The issuer field is copied from a finished certificate: without one OpenSSL leaves it empty, which is malformed.
+    let first = certificate(bridge_id, &name, &key, None)?;
+    let cert = certificate(bridge_id, &name, &key, Some(&first))?;
+    let pem = |v: Vec<u8>| String::from_utf8(v).unwrap_or_default();
+    Ok((pem(cert.to_pem()?), pem(key.private_key_to_pem_pkcs8()?)))
+}
+
+fn certificate(bridge_id: &str, name: &X509NameRef, key: &PKey<Private>, issuer: Option<&X509Ref>) -> Result<X509, ErrorStack> {
     let mut b = X509::builder()?;
     b.set_version(2)?;
     b.set_serial_number(&*Asn1Integer::from_bn(&*BigNum::from_hex_str(bridge_id)?)?)?;
-    b.set_subject_name(&name)?;
-    b.set_issuer_name(&name)?;
+    b.set_subject_name(name)?;
+    b.set_issuer_name(name)?;
     b.set_not_before(&*Asn1Time::from_str("20170101000000Z")?)?;
     b.set_not_after(&*Asn1Time::from_str("20380119031407Z")?)?;
-    b.set_pubkey(&key)?;
+    b.set_pubkey(key)?;
     b.append_extension(BasicConstraints::new().critical().build()?)?;
     b.append_extension(KeyUsage::new().critical().digital_signature().build()?)?;
     b.append_extension(ExtendedKeyUsage::new().server_auth().build()?)?;
     let ski = SubjectKeyIdentifier::new().build(&b.x509v3_context(None, None))?;
     b.append_extension(ski)?;
-    let aki = AuthorityKeyIdentifier::new().keyid(false).build(&b.x509v3_context(None, None))?;
-    b.append_extension(aki)?;
-    b.sign(&key, MessageDigest::sha256())?;
-    let pem = |v: Vec<u8>| String::from_utf8(v).unwrap_or_default();
-    Ok((pem(b.build().to_pem()?), pem(key.private_key_to_pem_pkcs8()?)))
+    if issuer.is_some() {
+        let aki = AuthorityKeyIdentifier::new().keyid(true).issuer(true).build(&b.x509v3_context(issuer, None))?;
+        b.append_extension(aki)?;
+    }
+    b.sign(key, MessageDigest::sha256())?;
+    Ok(b.build())
 }
 
 #[derive(Default)]
@@ -676,6 +685,15 @@ mod tests {
         let mut buf = vec![0u8; 8192];
         let n = c.read(&mut buf).unwrap();
         String::from_utf8(buf[..n].to_vec()).unwrap()
+    }
+
+    #[test]
+    fn certificate_names_its_issuer() {
+        let cert = X509::from_pem(identity("1c697afffe6813c4").unwrap().0.as_bytes()).unwrap();
+        assert!(cert.verify(&*cert.public_key().unwrap()).unwrap());
+        assert_eq!(cert.authority_key_id().unwrap().as_slice(), cert.subject_key_id().unwrap().as_slice());
+        assert_eq!(cert.authority_issuer().unwrap().len(), 1);
+        assert_eq!(cert.authority_serial().unwrap().to_bn().unwrap().to_vec(), unhex("1c697afffe6813c4").unwrap());
     }
 
     #[derive(Debug)]

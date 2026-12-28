@@ -246,6 +246,15 @@ async def _whole(c: Checker, tmp: Path) -> None:
         await moved("zmm")
         c.check("a box lost halfway is said so, and ZMM's ports are closed", "couldn't be put back" in (hub.error or "") and hub.bridge is None, hub.error)
         box.refuses, box.gone, B.SWITCH_S = False, False, 8
+        kept = hub._own_keys()
+        B.secrets_file.write_section(B.SECTION, {k: v for k, v in kept.items() if k != "cert_form"}, hub._secrets)
+        fresh, bid = hub._own_keys(), hub.cfg["bridge_id"]
+        c.check("a certificate saved in the old shape is made again, once, and nothing else", fresh["cert"] != kept["cert"]
+                and all(fresh[k] == kept[k] for k in ("username", "client_key", "old_client_key"))
+                and hub._own_keys() == fresh and hub.cfg["bridge_id"] == bid)
+        from cryptography import x509
+        names = x509.load_pem_x509_certificate(fresh["cert"].encode()).subject.rfc4514_string()
+        c.check("its name is the id in capitals, as a real bridge's", f"CN={bid.upper()}" in names and bid != bid.upper(), names)
         opened = hub._open
 
         async def opening():
@@ -274,7 +283,7 @@ async def _whole(c: Checker, tmp: Path) -> None:
             c.check("the strip is put back when it ends", await until(lambda: radio.log[-1] == "restore", 14), radio.log)
 
         c.section("keys")
-        keys = hub._keys()
+        keys = {k: v for k, v in hub._keys().items() if k != "cert_form"}
         shown = json.dumps(await hub.status()) + (tmp / "hue_bridge.json").read_text() + logs.text
         c.check("never shown, logged or stored outside the secrets file", len(keys) == 6 and not any(v in shown for v in keys.values()))
 
@@ -284,7 +293,7 @@ async def _whole(c: Checker, tmp: Path) -> None:
         again._box, again.old_port = (lambda: (dev, box)), hub.old_port
         await again.start()
         c.check("after a restart ZMM is the same bridge again", await until(lambda: again.bridge is not None)
-                and again._keys() == keys and again.cfg["bridge_id"] == hub.cfg["bridge_id"])
+                and again._keys() == hub._keys() and again.cfg["bridge_id"] == hub.cfg["bridge_id"])
         again.move("hue")
         await again._move
         c.check("back on the Hue bridge, and ZMM's ports closed", box.moves[-1] == OLD_ID and box.user == "old-user"
