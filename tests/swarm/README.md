@@ -23,6 +23,7 @@ returning a `Checker`; `run_all.py` drives them and exits non-zero on failure.
 | `test_swarm_workers.py` | Workers as offers, templates and proposals, the hub's clock and sun, the uncapped house-wide trigger, parallel collected actions; suggestions applied through a real engine and worker manager, and through the API with rollback |
 | `test_real_house.py` | Every device shape from a live household, including the binding-cluster artefacts that made door sensors switches and motion sensors lights |
 | `test_diagnostics.py` | Every finding the triage report can raise, and the per-pattern explain trace |
+| `test_own_light.py` | A rule's own light not failing its darkness check, and the rules that hold leaves alone |
 | `test_api.py` | The HTTP surface, driven through Starlette's `TestClient`, including the applying path |
 | `js/test_sentence.js` | The shared humanizer — contact polarity, outlets, zones, commands, sequences, and a whole rule as one block |
 | `js/test_editor.js` | The rule editor's crowding fixes: attribute option labels, and the zone note landing on one step rather than every one |

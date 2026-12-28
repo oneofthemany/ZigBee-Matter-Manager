@@ -9,7 +9,7 @@ import { state } from './state.js';
 import { refreshModalState } from './device-modal.js';
 import { confirmDialog, promptDialog } from './dialogs.js';
 import { expectedState, guessState } from './device-readings.js';
-import { dropSlider } from './slider-hold.js';
+import { dropSlider, holdSlider, onSliderSettled, sliderValue } from './slider-hold.js';
 
 const log = zmmLog('actions');
 
@@ -39,15 +39,25 @@ const log = zmmLog('actions');
      };
  }
 
+const positionKey = ieee => `dev:${ieee}:pos`;
+
+// device-status.js is a plain script and can't import.
+window._shownPosition = (ieee, reported) => sliderValue(positionKey(ieee), reported);
+
+function refreshRow(ieee) {
+    if (!window._enhanceDeviceTable) return;
+    const row = document.querySelector(`tr[data-ieee="${ieee}"]`);
+    if (row) row.dataset.enhanced = 'false';
+    window._enhanceDeviceTable();
+}
+
+onSliderSettled('dev:', key => {
+    if (key.endsWith(':pos')) refreshRow(key.slice('dev:'.length, -':pos'.length));
+});
+
  function refreshVisibleDevice(dev) {
      const normIeee = String(dev.ieee).toLowerCase();
-
-     // Refresh the table row (if device-status.js or devices.js exposes it)
-     if (window._enhanceDeviceTable) {
-         const row = document.querySelector(`tr[data-ieee="${dev.ieee}"]`);
-         if (row) row.dataset.enhanced = 'false';
-         window._enhanceDeviceTable();
-     }
+     refreshRow(dev.ieee);
 
      // Refresh the modal if it's open for this device
      const openIeee = state.currentDeviceIeee
@@ -90,7 +100,11 @@ export async function sendCommand(ieee, command, value = null, endpoint = null) 
 
     // Shown before the request: the reply waits for the radio's ACK and its
     // retries, so updating only on success makes every tap feel seconds late.
-    if (['open', 'close', 'stop'].includes(command)) dropSlider(`dev:${ieee}:pos`);
+    if (command === 'open' || command === 'close') holdSlider(positionKey(ieee), command === 'open' ? 100 : 0, 2);
+    else if (command === 'stop') {
+        dropSlider(positionKey(ieee));
+        if (state.deviceCache[ieee]) refreshVisibleDevice(state.deviceCache[ieee]);
+    }
     const guess = applyOptimisticUpdate(ieee, command, value, endpoint);
 
     try {

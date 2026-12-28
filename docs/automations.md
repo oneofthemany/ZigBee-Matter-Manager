@@ -625,9 +625,25 @@ A practical example — turn on a light when a door opens in low light, turn it 
 - ⏱ Delay → 5 seconds
 - ⚡ Command → Hall Light → OFF
 
-The lux check is a Gate, not a condition. As a condition, the light's own glow
-on the sensor would fail it, which runs the ELSE and turns the light off again.
-As a Gate it only decides whether the light comes on.
+The lux check is a Gate here, so it only decides whether the light comes on. As
+a condition it works too: see [below](#motion-and-darkness-the-rules-own-light).
+
+### Motion and darkness: the rule's own light
+
+*Motion **and** `illuminance` < `11` → light on, ELSE off* needs no Gate. The
+light raises the sensor's reading, so once the rule has fired its darkness check
+stays met until another of its conditions ends. The light stays on while there is
+motion, and a light switched off by hand stays off. If daylight arrives in the
+meantime, the light goes off when the motion ends.
+
+This applies when the rule:
+
+- needs **all** its conditions (Match ALL), with at least one that isn't a light level
+- checks a light level with *below* or *at most*, outside any Group
+- turns something on in its THEN
+
+The trace marks such a reading `held`. A rule with only a light-level condition
+still ends when the reading rises.
 
 ---
 

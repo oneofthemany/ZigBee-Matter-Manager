@@ -1,7 +1,8 @@
-// Sliders on Frames, Media, Blueair and LAN devices after a quick drag: the
-// levels the device passes through never move them back. The shipped modules;
+// Sliders on Frames, Media, Blueair and LAN devices after a quick drag, and a
+// blind after Open or Close: levels on the way never move them back. The shipped modules;
 // holding one through redraws needs a real DOM (test_slider_hold.mjs, browser).
 // Run: node tests/frontend/js/test_slider_screens.mjs
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -187,6 +188,79 @@ check('and then follows the device', lan(80) === 80 && lan(15) === 15);
 drag('capModalBody', LB, 60); reply = { success: false, error: 'no' };
 window.lanSliderSend({ dataset: { cmd: 'brightness', ep: '1' }, value: '60' }); await settle(); await settle();
 check('refused, it goes back', drawn('capModalBody', LB).value === 15, drawn('capModalBody', LB));
+
+console.log('\n  Open, Close and Stop on a blind');
+state.devices = [lamp];
+lamp.capability_list = ['cover'];
+const echo = pos => report('cell', POS, { position: pos });
+globalThis.sendCommand = async () => ({ success: true });
+advance(5000); echo(0);
+sent = frames.frameCommand('aa', 'open', null, 1);
+check('Frames: Open shows 100 at once', drawn('cell', POS).value === 100, drawn('cell', POS));
+seen = [100, 0, 20, 45, 80].map(echo); await sent;
+check('and stays there while the blind travels', steady(seen, 100), seen);
+check('then follows the blind', echo(100) === 100 && echo(60) === 60, drawn('cell', POS));
+frames.frameCommand('aa', 'close', null, 1); echo(0); echo(40);
+check('Close holds 0', drawn('cell', POS).value === 0, drawn('cell', POS));
+frames.frameCommand('aa', 'stop', null, 1);
+check('Stop shows where it stopped', drawn('cell', POS).value === 40, drawn('cell', POS));
+globalThis.sendCommand = async () => ({ success: false });
+await frames.frameCommand('aa', 'open', null, 1);
+check('refused, it shows the real position', drawn('cell', POS).value === 40, drawn('cell', POS));
+
+group.features = ['open', 'close', 'position'];
+reply = { success: true, split: 'chamber', groups: [{ key: 'l', label: 'L', cells: [cell, group] }] };
+await frames.loadFrame();
+const GPOS = 'frame:g7|pos';
+reply = { success: true };
+report('group', GPOS, { position: 0 }); sent = frames.frameGroupCommand(7, 'open');
+seen = [0, 30, 70].map(p => report('group', GPOS, { position: p })); await sent;
+check('a group of blinds holds too', steady(seen, 100), seen);
+reply = { error: 'no' }; await frames.frameGroupCommand(7, 'close');
+check('and goes back when refused', drawn('group', GPOS).value === 70, drawn('group', GPOS));
+
+console.log('\n  A group\'s On and Off in Frames');
+group.features = ['toggle'];
+reply = { success: true, split: 'chamber', groups: [{ key: 'l', label: 'L', cells: [cell, group] }] };
+await frames.loadFrame();
+const pressed = () => /aria-pressed="true"/.test(element('group').innerHTML);
+report('cell', POS, { on_1: true, on: true, state_1: 'ON', state: 'ON' });
+const results = success => ({ success: true, results: [{ ieee: 'aa', success }] });
+reply = results(true); sent = frames.frameGroupCommand(7, 'toggle', false);
+check('Off shows before the reply', !pressed()); await sent;
+check('and stays', !pressed());
+reply = results(false); toasts.length = 0; await frames.frameGroupCommand(7, 'toggle', true);
+check('refused by every light, it goes back and says so', !pressed() && toasts.length === 1, toasts);
+
+const shutter = { ieee: 'esp:2', friendly_name: 'Shutter', manufacturer: 'E', available: true, state: { position: 10 },
+  controls: [{ command: 'open', label: 'Open', type: 'button', endpoint_id: 1 }, { command: 'position', label: 'Position', type: 'slider', min: 0, max: 100, endpoint_id: 1 }] };
+let click;
+element('capModalBody').querySelectorAll = sel => (sel === '.lan-cmd' ? [{ dataset: { cmd: 'open', ep: '1' }, addEventListener: (_, fn) => { click = fn; } }] : []);
+state.devices = [shutter]; openLanDeviceModal('esp:2');
+const LP = 'lan:esp:2:position:1';
+const lanPos = p => { shutter.state = { position: p }; listeners['zmm-device-updated']({ detail: { ieee: 'esp:2' } }); return drawn('capModalBody', LP).value; };
+reply = { success: true }; sent = click();
+seen = [10, 35, 70].map(lanPos); await sent;
+check('a LAN blind holds too', steady(seen, 100), seen);
+
+const badges = element('badges');
+const row = { dataset: { ieee: 'aa' }, querySelector: sel => (sel === 'td.device-status-badges' ? badges : null) };
+known.push('deviceTableBody'); element('deviceTableBody').querySelectorAll = () => [row];
+globalThis.MutationObserver = class { observe() {} };
+globalThis.state = state; state.devices = [lamp];
+const plain = document.querySelector;
+document.querySelector = sel => (sel === 'tr[data-ieee="aa"]' ? row : plain(sel));
+(0, eval)(fs.readFileSync(path.join(REPO, 'static/js/device-status.js'), 'utf8'));
+const actions = await load('actions.js');
+const listed = data => { Object.assign(state.deviceCache.aa.state, data); row.dataset.enhanced = 'false'; globalThis._enhanceDeviceTable(); return badges.innerHTML.match(/title="Cover: ([^"]*)"/)?.[1]; };
+listed({ position: 0, is_open: false, is_closed: true });
+reply = { success: true }; sent = actions.sendCommand('aa', 'open');
+seen = [100, 0, 20, 60].map(p => listed({ position: p, is_closed: p === 0 })); await sent;
+check('the device list holds OPEN', steady(seen, 'OPEN'), seen);
+await actions.sendCommand('aa', 'stop');
+check('Stop shows the real position there', badges.innerHTML.includes('Cover: 60%'), badges.innerHTML);
+await actions.sendCommand('aa', 'close'); listed({ position: 50 }); listed({ position: 40 }); advance(5000);
+check('a blind that stops short shows its real position after 5 s', badges.innerHTML.includes('Cover: 40%'), badges.innerHTML);
 
 console.log(fails.length ? `\n  ${fails.length} FAILED` : '\n  all passed');
 process.exit(fails.length ? 1 : 0);

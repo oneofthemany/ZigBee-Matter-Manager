@@ -199,11 +199,25 @@ before the device has moved, so a match only counts after a report that didn't.
 If the device stops getting closer for 5 s the slider shows where it really is;
 each closer report restarts that limit, because a blind can travel for a minute.
 
+A blind's Open and Close buttons hold 100 and 0 under the same rules, in the
+device window, Frames, the LAN window and the device list's cover badge. The
+hold is set before the page's own guess is drawn, or that guess would count as
+the blind arriving. Stop lets go, so it shows where the blind really is.
+
+The Groups window is drawn once and its values are then updated in place, so a
+report can't take a button away under a finger. What a group shows comes from
+`static/js/group-readings.js`, shared with Frames: on if any member is on, the
+mean of the known brightness or position, the first reported colour, and a dash
+while no member has reported. On and Off show at once, and a member that refuses
+goes back.
+
 Keys name what the slider controls (`dev:<ieee>:bri:<endpoint>`), not the
 element, since a redraw replaces it.
 
 In the device window a vertical swipe that starts on a slider scrolls the window
-and puts the slider back. A tab with a field being filled in is not redrawn; it
+and puts the slider back. The Groups window leaves that out: with
+`touch-action: pan-y`, Chromium swallows the next tap after a quick flick of a
+slider, so OFF would be missed. A tab with a field being filled in is not redrawn; it
 catches up when the edit ends.
 
 ### Lazy tabs — `static/js/tab-loader.js`

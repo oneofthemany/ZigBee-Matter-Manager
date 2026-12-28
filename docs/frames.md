@@ -86,7 +86,7 @@ single-device path:
 | --- | --- |
 | `brightness` | The slider is 0–100 as for a device, but `control_group` calls the ZCL level-control cluster directly with no conversion, so it wants a raw 0–254 level. `handlers/general.py:set_brightness_pct` is what converts on the single-device path. |
 | `color_temp` | The slider is kelvin on both paths, but the single-device `color_temp` command converts and `control_group` writes the attribute raw — so `frameGroupCommand` sends mireds and `frameCommand` sends kelvin. |
-| `position` | The UI convention is 100 = open. `handlers/blinds.py` inverts this for a single device just before the cluster call; `control_group` has no such inversion, so `frameGroupCommand` does it instead. |
+| `position` | The UI convention is 100 = open. `handlers/blinds.py` inverts this for a single device just before the cluster call; `control_group` has no such inversion, so `frameGroupCommand` and the Groups window (`groups.js`) do it instead. |
 
 ### One row per endpoint
 
@@ -140,7 +140,8 @@ per pixel. The value beside the slider tracks the finger in the meantime. An
 update arriving mid-drag redraws the cell around the slider and leaves the slider
 itself alone. After release it stays at the chosen value while the device reports
 its way there, and shows the device's real value if the device stops getting
-closer for 5 s (`slider-hold.js`).
+closer for 5 s (`slider-hold.js`). A blind's Open and Close do the same with 100
+and 0, and Stop shows where it stopped.
 
 `state.deviceCache` is the state source for a cell. On the dashboard it is
 seeded from the `/api/devices` payload (`devices.js:cacheDevices`), *not* while

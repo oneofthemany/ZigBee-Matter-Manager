@@ -9,7 +9,11 @@
 
 import { state } from './state.js';
 import { UNKNOWN, expectedState, guessState, isOnAt, reading, show } from './device-readings.js';
-import { dropSlider, onSliderSettled, renderAround, sliderAttrs, sliderValue } from './slider-hold.js';
+import {
+    CT_MAX_K, CT_MIN_K, CT_REST_K, allRefused, deviceOf, groupColor, groupIsOn, groupKelvin, groupLevel,
+    guessGroupPower, hexToHS, hsToHex, kelvinOf,
+} from './group-readings.js';
+import { dropSlider, holdSlider, onSliderSettled, renderAround, sliderAttrs, sliderValue } from './slider-hold.js';
 
 const log = zmmLog('frames');
 
@@ -73,24 +77,7 @@ const READOUT_ICONS = {
 
 // state helpers (match the conventions in modal/control.js)
 
-/**
- * The live device behind a cell.
- *
- * deviceCache is the fast path, but on the dashboard it is filled as a side
- * effect of rendering the device table — so a table filtered to one tab leaves
- * every other device missing from it, and a frame full of cells with no state.
- * Falling back to state.devices (and adopting what it finds) means a cell shows
- * what the device is doing regardless of what the table happens to be showing.
- */
-function devOf(cell) {
-    if (!cell?.ieee) return null;
-    const cached = state.deviceCache?.[cell.ieee];
-    if (cached) return cached;
-
-    const dev = (state.devices || []).find(d => d.ieee === cell.ieee);
-    if (dev && state.deviceCache) state.deviceCache[cell.ieee] = dev;
-    return dev || null;
-}
+const devOf = cell => deviceOf(cell?.ieee);
 
 function stateOf(cell) {
     return devOf(cell)?.state || {};
@@ -117,18 +104,7 @@ function setpointOf(cell) {
     return typeof v === 'number' ? v : null;
 }
 
-/**
- * Colour temperature in kelvin, endpoint-aware.
- *
- * The device reports mireds (ZCL's unit), the slider and the `color_temp`
- * command both speak kelvin, and the two are reciprocals — the same conversion
- * modal/control.js does.
- */
-function colorTempKelvinOf(cell, ep) {
-    const mireds = reading(devOf(cell), 'color_temp', ep);
-    if (!mireds) return undefined;
-    return Math.min(CT_MAX_K, Math.max(CT_MIN_K, Math.round(1000000 / mireds)));
-}
+const colorTempKelvinOf = (cell, ep) => kelvinOf(devOf(cell), ep);
 
 /** The swatch colour, from reported hue/saturation on the ZCL 0-254 scale. */
 function colorHexOf(cell, ep = 1) {
@@ -139,77 +115,9 @@ function colorHexOf(cell, ep = 1) {
     return hsToHex(Math.round((hue / 254) * 360), Math.round((sat / 254) * 100));
 }
 
-// colour conversion — a local copy because utils.js is a dashboard module and
-// the standalone /frames page deliberately doesn't load it (frames-page.js).
-
-function hsToHex(h, s) {
-    const sat = s / 100;
-    const a = sat * 0.5;
-    const f = n => {
-        const k = (n + h / 30) % 12;
-        const v = 0.5 - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
-        return Math.round(255 * v).toString(16).padStart(2, '0');
-    };
-    return `#${f(0)}${f(8)}${f(4)}`;
-}
-
-function hexToHS(hex) {
-    const r = parseInt(hex.slice(1, 3), 16) / 255;
-    const g = parseInt(hex.slice(3, 5), 16) / 255;
-    const b = parseInt(hex.slice(5, 7), 16) / 255;
-    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-    const s = max === 0 ? 0 : d / max;
-    let h = 0;
-    if (d !== 0) {
-        if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
-        else if (max === g) h = (b - r) / d + 2;
-        else h = (r - g) / d + 4;
-        h /= 6;
-    }
-    return { h: Math.round(h * 360), s: Math.round(s * 100) };
-}
-
-// ── group cells (a Zigbee group's own control tile, see resolve_group_cell) ─
-
-/**
- * Aggregate readouts for a group cell, reusing the per-device helpers above
- * against each member — a group cell has no ieee of its own to look up.
- */
-function groupIsOn(cell) {
-    const known = (cell.members || []).map(ieee => isOn({ ieee })).filter(v => v !== undefined);
-    return known.length ? known.includes(true) : undefined;
-}
-
-/** The mean of the values that are known, or undefined. */
-function meanOf(values) {
-    const known = values.filter(v => v !== undefined);
-    return known.length ? Math.round(known.reduce((a, b) => a + b, 0) / known.length) : undefined;
-}
-
-function groupBrightnessPct(cell) {
-    return meanOf((cell.members || []).map(ieee => brightnessOf({ ieee })));
-}
-
-function groupPositionPct(cell) {
-    return meanOf((cell.members || []).map(ieee => positionOf({ ieee })));
-}
-
-/** First member that reports a colour temperature — an average of kelvin is meaningless. */
-function groupColorTempKelvin(cell) {
-    for (const ieee of cell.members || []) {
-        const s = state.deviceCache?.[ieee]?.state || {};
-        if (s.color_temp) return colorTempKelvinOf({ ieee });
-    }
-    return undefined;
-}
-
-/** Likewise for colour: show a member's, not a blend of everyone's. */
 function groupColorHex(cell) {
-    for (const ieee of cell.members || []) {
-        const s = state.deviceCache?.[ieee]?.state || {};
-        if (s.hue !== undefined || s.color_hue !== undefined) return colorHexOf({ ieee });
-    }
-    return '#ffffff';
+    const c = groupColor(cell.members);
+    return c ? hsToHex(c.h, c.s) : '#ffffff';
 }
 
 // readout formatting
@@ -284,11 +192,6 @@ function readoutHtml(cell, r) {
 }
 
 // controls
-
-/** Kelvin range offered for tunable white — the same span modal/control.js uses. */
-const CT_MIN_K = 2000;
-const CT_MAX_K = 6500;
-const CT_REST_K = 2700;
 
 /**
  * The endpoints to render a control row for.
@@ -440,7 +343,7 @@ function controlsHtml(cell) {
 
 /** Lit if anything on the device is on — one gang of two still counts. */
 function cellIsActive(cell) {
-    if (cell.is_group) return (cell.features || []).includes('toggle') && groupIsOn(cell) === true;
+    if (cell.is_group) return (cell.features || []).includes('toggle') && groupIsOn(cell.members) === true;
     return endpointsOf(cell).some(ep => (ep.features || []).includes('toggle') && isOn(cell, ep.id) === true);
 }
 
@@ -459,7 +362,7 @@ function groupControlsHtml(cell) {
     let rows = '';
 
     if (f.includes('toggle')) {
-        const on = groupIsOn(cell);
+        const on = groupIsOn(cell.members);
         buttons += `
             <button class="btn btn-sm ${on ? 'btn-warning' : 'btn-outline-secondary'} flex-grow-1"
                     onclick="window.frameGroupCommand(${gid}, 'toggle', ${!on})"
@@ -486,7 +389,7 @@ function groupControlsHtml(cell) {
     if (f.includes('brightness')) {
         rows += sliderHtml({
             id: `${key}|bri`,
-            icon: 'fa-sun', min: 0, max: 100, value: groupBrightnessPct(cell), unit: '%',
+            icon: 'fa-sun', min: 0, max: 100, value: groupLevel(cell.members, 'brightness'), unit: '%',
             label: 'Brightness', onInputTarget: `bri-${key}`,
             onChange: `window.frameGroupCommand(${gid}, 'brightness', this.value)`,
         });
@@ -495,7 +398,7 @@ function groupControlsHtml(cell) {
     if (f.includes('color_temp')) {
         rows += sliderHtml({
             id: `${key}|ct`, tolerance: 100,
-            icon: 'fa-temperature-half', min: CT_MIN_K, max: CT_MAX_K, value: groupColorTempKelvin(cell), rest: CT_REST_K, unit: 'K',
+            icon: 'fa-temperature-half', min: CT_MIN_K, max: CT_MAX_K, value: groupKelvin(cell.members), rest: CT_REST_K, unit: 'K',
             label: 'Colour temperature', onInputTarget: `ct-${key}`,
             css: 'background: linear-gradient(to right, #ffae00, #ffead1, #fff, #d1eaff, #99ccff);',
             onChange: `window.frameGroupCommand(${gid}, 'color_temp', this.value)`,
@@ -505,7 +408,7 @@ function groupControlsHtml(cell) {
     if (f.includes('position')) {
         rows += sliderHtml({
             id: `${key}|pos`,
-            icon: 'fa-arrows-up-down', min: 0, max: 100, value: groupPositionPct(cell), unit: '%',
+            icon: 'fa-arrows-up-down', min: 0, max: 100, value: groupLevel(cell.members, 'position'), unit: '%',
             label: 'Position', onInputTarget: `pos-${key}`,
             onChange: `window.frameGroupCommand(${gid}, 'position', this.value)`,
         });
@@ -795,7 +698,13 @@ export function setFrameTab(id) {
 /** A whole-frame redraw that had to wait for the slider in use. */
 let redrawDue = false;
 
-const COVER_BUTTONS = ['open', 'close', 'stop'];
+/** Open and Close show the end the blind is heading for, Stop where it really is. */
+function coverButton(key, command) {
+    if (command === 'open' || command === 'close') holdSlider(key, command === 'open' ? 100 : 0, 2);
+    else if (command === 'stop') dropSlider(key);
+    else return false;
+    return true;
+}
 
 /** Redraw the cell a slider key belongs to; a group's id is `g<id>`. */
 function redrawSlider(key) {
@@ -1303,11 +1212,10 @@ export async function frameCommand(ieee, command, value = null, endpoint = null)
     const on = command === 'toggle' ? isOn({ ieee }, endpoint || undefined) : undefined;
     const cmd = on === undefined ? command : on ? 'off' : 'on';
 
-    if (COVER_BUTTONS.includes(cmd)) {
-        dropSlider(`frame:${ieee}|pos`);
-        framesHandleDeviceUpdate(ieee);
-    }
+    coverButton(`frame:${ieee}|pos|${endpoint}`, cmd);
+    // Before any redraw: a match after a miss counts as arrival.
     const guess = applyOptimistic(ieee, cmd, v, endpoint);
+    if (cmd === 'stop') framesHandleDeviceUpdate(ieee);
     const res = await window.sendCommand(ieee, cmd, v, endpoint);
     // A transport that reports nothing can't be second-guessed; leave the
     // optimistic value up and let the websocket correct it.
@@ -1348,7 +1256,7 @@ export function frameSliderInput(el, target, unit) {
  * Route a group cell's quick action through POST /api/groups/{id}/control — a
  * different command surface from a device's, with its own unit conventions
  * (raw 0-254 brightness, mired colour temperature, un-inverted position).
- * Members report their new state over the websocket, so no optimistic update.
+ * On/off is shown at once; members report the rest over the websocket.
  * See docs/frames.md.
  */
 export async function frameGroupCommand(groupId, action, value = null) {
@@ -1364,10 +1272,11 @@ export async function frameGroupCommand(groupId, action, value = null) {
         case 'position': body = { position: 100 - Number(value) }; break;
         default: return;
     }
-    if (COVER_BUTTONS.includes(action)) {
-        dropSlider(`frame:g${groupId}|pos`);
-        redrawSlider(`frame:g${groupId}|pos`);
-    }
+    if (coverButton(`frame:g${groupId}|pos`, action)) redrawSlider(`frame:g${groupId}|pos`);
+    const members = frame?.groups.flatMap(x => x.cells).find(c => c.is_group && c.group_id === groupId)?.members || [];
+    const settlePower = action === 'toggle' ? guessGroupPower(members, value) : null;
+    const redrawMembers = () => { if (settlePower) members.forEach(framesHandleDeviceUpdate); };
+    redrawMembers();
 
     try {
         const res = await fetch(`/api/groups/${groupId}/control`, {
@@ -1377,8 +1286,13 @@ export async function frameGroupCommand(groupId, action, value = null) {
         });
         const data = await res.json();
         if (data.error) throw new Error(data.error);
+        if (allRefused(data.results)) throw new Error('no device responded');
+        settlePower?.(data.results);
+        redrawMembers();
     } catch (e) {
         window.toast.error('Group command failed: ' + e.message);
+        settlePower?.();
+        redrawMembers();
         dropSlider(`frame:g${groupId}|`);
         redrawSlider(`frame:g${groupId}|`);
     }

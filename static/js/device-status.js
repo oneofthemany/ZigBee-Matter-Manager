@@ -274,8 +274,13 @@
         if (typeof s.position === 'number') position = s.position;
         else if (typeof s.cover_position === 'number') position = s.cover_position;
 
+        var shown = window._shownPosition ? window._shownPosition(device.ieee, position) : position;
+        var held = shown !== position;
+        position = shown;
+
         var isOpen, isClosed;
-        if (s.is_open === true) { isOpen = true; isClosed = false; }
+        if (held) { isOpen = position >= 99; isClosed = position <= 1; }
+        else if (s.is_open === true) { isOpen = true; isClosed = false; }
         else if (s.is_closed === true) { isOpen = false; isClosed = true; }
         else if (position !== null) { isOpen = position >= 99; isClosed = position <= 1; }
         else { return ''; }

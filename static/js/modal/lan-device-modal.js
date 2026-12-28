@@ -6,7 +6,7 @@
 
 import { state } from '../state.js';
 import { escapeHtml } from '../utils.js';
-import { dropSlider, onSliderSettled, renderAround, sliderAttrs, sliderValue } from '../slider-hold.js';
+import { dropSlider, holdSlider, onSliderSettled, renderAround, sliderAttrs, sliderValue } from '../slider-hold.js';
 
 // Readings shown when present; a channel suffix (_1, _2) is shown as "· 1".
 const READINGS = [
@@ -119,7 +119,9 @@ onSliderSettled('lan:', key => { if (openIeee && key.startsWith(`lan:${openIeee}
 async function send(command, value, endpoint) {
     const ieee = openIeee;
     if (['open', 'close', 'stop'].includes(command)) {
-        dropSlider(`lan:${ieee}:position:`);
+        const key = `lan:${ieee}:position:${endpoint}`;
+        if (command === 'stop') dropSlider(key);
+        else holdSlider(key, command === 'open' ? 100 : 0, 2);
         render();
     }
     const failed = message => {
