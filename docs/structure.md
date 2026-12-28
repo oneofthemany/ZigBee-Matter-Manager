@@ -214,10 +214,10 @@ goes back.
 Keys name what the slider controls (`dev:<ieee>:bri:<endpoint>`), not the
 element, since a redraw replaces it.
 
-In the device window a vertical swipe that starts on a slider scrolls the window
-and puts the slider back. The Groups window leaves that out: with
-`touch-action: pan-y`, Chromium swallows the next tap after a quick flick of a
-slider, so OFF would be missed. A tab with a field being filled in is not redrawn; it
+In the device and group windows a vertical swipe that starts on a slider moves
+it rather than scrolling: with `touch-action: pan-y`, Chromium swallows the next
+tap after a quick flick of a slider, so OFF would be missed. The Media page does
+use `pan-y`, so a scroll there can't change the volume. A tab with a field being filled in is not redrawn; it
 catches up when the edit ends.
 
 ### Lazy tabs — `static/js/tab-loader.js`

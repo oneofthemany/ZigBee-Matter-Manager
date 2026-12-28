@@ -562,15 +562,10 @@ html, body {
 
 /* 8b. THERMOSTAT / HEATING CONTROLS — touch friendly */
 
-/* Prevent pull-to-refresh on ALL range inputs and modals */
+/* Prevent pull-to-refresh on ALL range inputs and modals. Not pan-y in the
+   device and group windows: Chromium then swallows the tap after a quick flick. */
 input[type="range"] {
     touch-action: none;
-}
-
-/* The device window scrolls: a vertical swipe that starts on a slider is a
-   scroll. slider-hold.js puts the slider back. */
-#capModalBody .form-range {
-    touch-action: pan-y;
 }
 
 .modal {
