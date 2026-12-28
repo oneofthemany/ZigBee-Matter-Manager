@@ -10,6 +10,7 @@ import asyncio
 import datetime
 import json
 import logging
+import re
 import ssl
 import tempfile
 import threading
@@ -61,6 +62,7 @@ class StandIn:
         self.silent = False         # accepts, never answers
         self.streaming = None       # another app's name
         self.puts, self.requests, self.connections, self.unregistered = [], 0, 0, []
+        self.bridges = []
         self.execution = {"mode": "passthrough", "lastSyncMode": "video", "syncActive": False, "hdmiSource": "input1",
                           "brightness": 100, "video": {"intensity": "moderate"}, "game": {"intensity": "high"},
                           "music": {"intensity": "subtle"}}
@@ -106,6 +108,11 @@ class StandIn:
                 if self.command == "DELETE":
                     box.unregistered.append(path)
                     return self.answer(200, None)
+                if self.command == "PUT" and path == "/hue":
+                    box.bridges.append(body)
+                    ok = (re.fullmatch("[0-9A-F]{16}", body.get("bridgeUniqueId", ""))
+                          and re.fullmatch("[0-9A-F]{32}", body.get("clientKey", "")))
+                    return self.answer(200, None) if ok else self.answer(400, {"code": 15, "message": "Invalid Value"})
                 if self.command == "PUT" and path == "/execution":
                     box.puts.append(body)
                     if box.streaming and (body.get("syncActive") or body.get("mode") in H.zmm_huesync.MODES):
@@ -204,6 +211,14 @@ async def _box_tests(c: Checker, tmp: Path) -> None:
                 BOX_ID in await refusal("127.0.0.1", box.port, "C42996000000", TOKEN, root))
         c.check("and none of them was sent a request", box.requests == 0 and stranger.requests == 0,
                 (box.requests, stranger.requests))
+        try:
+            await asyncio.to_thread(H.zmm_huesync.SyncBox("127.0.0.1", box.port, BOX_ID, TOKEN, root).use_bridge,
+                                    "001788fffe00abcd", "Some-user", "ab" * 16)
+            why = None
+        except ValueError as e:
+            why = str(e)
+        c.check("a bridge's id and key go out in capitals", why is None and box.bridges
+                == [{"bridgeUniqueId": "001788FFFE00ABCD", "username": "Some-user", "clientKey": "AB" * 16}], (why, box.bridges))
         await asyncio.sleep(0.2)
         box.connections = 0
 

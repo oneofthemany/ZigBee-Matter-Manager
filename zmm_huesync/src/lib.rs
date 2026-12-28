@@ -205,7 +205,8 @@ impl SyncBox {
 
     /// Point the box at a bridge; it takes some seconds to change over. Blocks.
     fn use_bridge(&self, py: Python<'_>, id: &str, username: &str, client_key: &str) -> PyResult<()> {
-        let body = json!({ "bridgeUniqueId": id, "username": username, "clientKey": client_key });
+        // The box writes its own bridge id in capitals and refuses values it doesn't like as code 15.
+        let body = json!({ "bridgeUniqueId": id.to_ascii_uppercase(), "username": username, "clientKey": client_key.to_ascii_uppercase() });
         py.detach(|| self.with_client(|c| c.call("PUT", "/hue", Some(&body)))).map(|_| ()).map_err(PyValueError::new_err)
     }
 
