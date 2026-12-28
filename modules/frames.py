@@ -130,8 +130,12 @@ _RELIABLE_MOTION_CAPS = frozenset({"occupancy_sensing", "presence_sensor", "rada
 _DISPROVES_MOTION = frozenset({"contact", "leak", "smoke", "vibration"})
 
 
+#: Wi-Fi device commands a cell has a control for, by the same name.
+_LAN_FEATURES = frozenset({"toggle", "brightness", "color_temp", "open", "close", "stop", "position"})
+
+
 def _caps(device: Dict[str, Any]) -> set:
-    caps = device.get("capability_list")
+    caps = device.get("capabilities" if device.get("lan_kind") else "capability_list")
     return set(caps) if isinstance(caps, list) else set()
 
 
@@ -244,6 +248,9 @@ def control_endpoints(device: Dict[str, Any], kind: str) -> List[Dict[str, Any]]
     if kind in (CELL_SENSOR, CELL_UNKNOWN):
         return []
 
+    if device.get("lan_kind"):
+        return _lan_endpoints(device, kind)
+
     caps = _caps(device)
     endpoints = device.get("capabilities")
     if not isinstance(endpoints, list):
@@ -259,6 +266,22 @@ def control_endpoints(device: Dict[str, Any], kind: str) -> List[Dict[str, Any]]
         if found:
             return found
     return []
+
+
+def _lan_endpoints(device: Dict[str, Any], kind: str) -> List[Dict[str, Any]]:
+    """A Wi-Fi device has no clusters: its own ``controls`` say what each channel does."""
+    by_id: Dict[int, Dict[str, Any]] = {}
+    for control in device.get("controls") or []:
+        ep_id, command = control.get("endpoint_id"), control.get("command")
+        if not ep_id:
+            continue
+        ep = by_id.setdefault(ep_id, {"id": ep_id, "type": kind, "features": []})
+        if control.get("type") == "select":
+            ep.setdefault("selects", []).append(
+                {"command": command, "label": control["label"], "options": control["options"]})
+        elif command in _LAN_FEATURES:
+            ep["features"].append(command)
+    return [ep for _, ep in sorted(by_id.items())]
 
 
 def _endpoints_from(endpoints: List[Any], caps: set, sides: Tuple[str, ...]) -> List[Dict[str, Any]]:
@@ -491,10 +514,10 @@ def resolve_group_cell(group: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def is_zigbee(device: Dict[str, Any]) -> bool:
-    """Frames is Zigbee-only for now; AC/media/heating adapters come later."""
+def is_framed(device: Dict[str, Any]) -> bool:
+    """Zigbee and Wi-Fi devices; AC, media and heating have no cells yet."""
     protocol = device.get("protocol")
-    return not protocol or protocol == "zigbee"
+    return not protocol or protocol == "zigbee" or bool(device.get("lan_kind"))
 
 
 # layout
@@ -558,7 +581,7 @@ def build_auto_frame(
     chamber_names = {c["id"]: c["name"] for c in chambers}
     chamber_rank = {c["id"]: i for i, c in enumerate(chambers)}
 
-    cells = [resolve_cell(d) for d in devices if is_zigbee(d)]
+    cells = [resolve_cell(d) for d in devices if is_framed(d)]
 
     # A group assigned a chamber becomes its own controllable cell in that
     # chamber's section — visible without having to name a single device.

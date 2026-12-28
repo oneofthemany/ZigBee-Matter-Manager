@@ -91,6 +91,9 @@ class LanDevice:
     def value_options(self, attribute: str) -> Optional[List[str]]:
         if attribute == "state" or re.match(r"^state_\d+$", attribute):
             return ["ON", "OFF"]
+        for c in self.controls:
+            if c.get("type") == "select" and c["command"] == attribute:
+                return [o["value"] for o in c["options"]]
         return None
 
     async def send_command(self, command: str, value: Any = None, endpoint_id: Optional[int] = None):
@@ -101,11 +104,26 @@ class LanDevice:
             "ieee": self.ieee, "lan_kind": self.hub.kind, "lan_id": self.cfg["id"],
             "friendly_name": self.friendly_name, "manufacturer": self.manufacturer,
             "model": self.model, "type": self.hub.device_type(self), "protocol": "wifi",
-            "available": self.online, "state": dict(self.state),
+            "available": self.online, "error": self.error, "state": dict(self.state),
             "capabilities": list(self.caps), "controls": list(self.controls),
             "ip_addresses": [self.cfg["host"]],
             "last_seen_ts": int(self.last_seen * 1000) if self.last_seen else None,
         }
+
+
+def lan_entries(app, settings: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """Every Wi-Fi device's list entry, with its own settings (chamber, Frames visibility)."""
+    out: List[Dict[str, Any]] = []
+    for hub in getattr(app.state, "lan_hubs", []):
+        try:
+            out.extend({**e, "settings": dict((settings or {}).get(e["ieee"]) or {})} for e in hub.device_entries())
+        except Exception as e:                            # noqa: BLE001
+            logger.warning("[%s] device-list merge failed: %s", hub.kind, e)
+    return out
+
+
+def is_lan_device(app, ieee: str) -> bool:
+    return any(hub.by_ieee(ieee) for hub in getattr(app.state, "lan_hubs", []))
 
 
 class LanDeviceHub:
@@ -155,14 +173,21 @@ class LanDeviceHub:
         except (OSError, ValueError) as e:
             logger.error("[%s] unreadable %s: %s", self.kind, self.path, e)
             return
+        self._load_extra(raw)
         for cfg in raw.get("devices") or []:
             if isinstance(cfg, dict) and _ID_RE.match(str(cfg.get("id") or "")):
                 self.devices[cfg["id"]] = LanDevice(self, cfg)
 
+    def _load_extra(self, raw: Dict[str, Any]) -> None:
+        """Whatever else a kind keeps in its file, beside the devices."""
+
+    def _doc(self) -> Dict[str, Any]:
+        return {"devices": [d.cfg for d in self.devices.values()]}
+
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"devices": [d.cfg for d in self.devices.values()]}, indent=1))
+        tmp.write_text(json.dumps(self._doc(), indent=1))
         os.replace(tmp, self.path)
 
     def creds(self, dev_id: str) -> Dict[str, str]:

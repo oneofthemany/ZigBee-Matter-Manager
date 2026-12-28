@@ -1159,9 +1159,11 @@ Rust toolchain and builds the wheel into the image.
 | Marker | Crate | Purpose |
 | --- | --- | --- |
 | `appender.enabled` | `zmm_telemetry` | fast DuckDB appender |
-| (own marker) | `zmm_eq` | Cast EQ DSP |
+| `eq.enabled` | `zmm_eq` | Cast EQ DSP |
+| `huesync.enabled` | `zmm_huesync` | [Hue Sync](hue-sync.md) controller |
 
-The two crates are independent and get their own markers — see build.sh Part 2.
+The crates are independent and get their own markers — see build.sh Part 2. A host
+with no marker for `zmm_eq` or `zmm_huesync` follows the appender's.
 
 The markers live in `STATE_DIR` (the shared data volume), so a toggle from the
 UI is picked up by the **next** host-side image build. It cannot change the

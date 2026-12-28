@@ -4,7 +4,7 @@ Chamber API — the room registry and device assignment.
 Definitions live under `chambers:` in config.yaml; assignment rides on
 device_settings[ieee]["chamber"], which already merges on write, is deleted with
 the device, is in the backup set, and already ships to the frontend.
-Zigbee-only for now. See docs/chambers.md.
+Zigbee and Wi-Fi devices. See docs/chambers.md.
 """
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ from modules.chambers import (
     upsert_chamber,
     valid_id,
 )
+
+from modules.lan_devices import is_lan_device
 
 logger = logging.getLogger("routes.chambers")
 
@@ -315,7 +317,7 @@ def register_chamber_routes(app: FastAPI, get_zigbee_service, get_heating_contro
             svc = get_zigbee_service()
             if svc is None:
                 return {"success": False, "error": "zigbee service unavailable"}
-            if ieee not in svc.devices:
+            if ieee not in svc.devices and not is_lan_device(app, ieee):
                 return {"success": False, "error": f"unknown device: {ieee}"}
 
             _set_device_chamber(svc, ieee, chamber_id)
@@ -366,7 +368,7 @@ def register_chamber_routes(app: FastAPI, get_zigbee_service, get_heating_contro
             for raw_ieee in ieees:
                 ieee = str(raw_ieee or "").strip().lower()
                 # Heating's own room for a device wins; it is moved there.
-                if (not ieee or ieee not in svc.devices
+                if (not ieee or not (ieee in svc.devices or is_lan_device(app, ieee))
                         or bound.get(ieee, chamber_id) != chamber_id):
                     skipped.append(str(raw_ieee))
                     continue

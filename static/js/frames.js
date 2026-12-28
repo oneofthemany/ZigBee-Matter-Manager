@@ -89,7 +89,7 @@ function isOn(cell, ep) {
 }
 
 function brightnessOf(cell, ep) {
-    const v = reading(devOf(cell), 'brightness', ep);
+    const v = reading(devOf(cell), devOf(cell)?.lan_kind ? 'level' : 'brightness', ep);
     return typeof v === 'number' ? Math.round(v) : undefined;
 }
 
@@ -279,6 +279,21 @@ function sliderHtml({ id, tolerance = 2, icon, min, max, value, rest = min, unit
         </div>`;
 }
 
+/** A choice, such as a sync box's mode; it drops under its label on a narrow tile. */
+function selectHtml(cell, epId, { command, label, options }) {
+    const now = stateOf(cell)[command];
+    const known = options.some(o => o.value === now);
+    return `
+        <label class="cell-slider-row flex-wrap">
+            <span class="small text-muted text-nowrap" style="flex: 0 1 5.5rem">${esc(label)}</span>
+            <select class="form-select form-select-sm" style="flex: 1 1 7rem; min-width: 0"
+                    onchange="window.frameCommand('${esc(cell.ieee)}', '${esc(command)}', this.value, ${epId})">
+                ${known ? '' : `<option value="" selected disabled>${UNKNOWN}</option>`}
+                ${options.map(o => `<option value="${esc(o.value)}" ${o.value === now ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+            </select>
+        </label>`;
+}
+
 /** Every control one endpoint offers, in the order the device modal shows them. */
 function endpointControlsHtml(cell, ep, showLabel) {
     const f = ep.features || [];
@@ -329,6 +344,8 @@ function endpointControlsHtml(cell, ep, showLabel) {
                        onchange="window.frameColor('${ieee}', this.value, ${epId})">
             </div>`;
     }
+
+    rows += (ep.selects || []).map(choice => selectHtml(cell, epId, choice)).join('');
 
     if (!buttons && !rows) return '';
     return `<div class="cell-ep">${buttons ? `<div class="cell-controls">${buttons}</div>` : ''}${rows}</div>`;

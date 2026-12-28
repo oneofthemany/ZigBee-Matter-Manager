@@ -16,6 +16,7 @@ import yaml
 from fastapi import FastAPI, Request
 
 from modules.chambers import build_registry, levels as chamber_levels
+from modules.lan_devices import is_lan_device, lan_entries
 from modules.frames import (
     CELL_LABELS,
     CELL_ORDER,
@@ -24,7 +25,7 @@ from modules.frames import (
     build_auto_frame,
     clean_frames,
     delete_frame,
-    is_zigbee,
+    is_framed,
     render_saved_frame,
     resolve_cell,
     upsert_frame,
@@ -89,7 +90,7 @@ def register_frame_routes(app: FastAPI, get_zigbee_service):
         svc = get_zigbee_service()
         if svc is None:
             return []
-        return await svc.get_device_list_async() or []
+        return [*(await svc.get_device_list_async() or []), *lan_entries(app, svc.device_settings)]
 
     def _device_groups() -> List[Dict[str, Any]]:
         """Zigbee groups, so a chamber-assigned one gets its own cell — [] if groups aren't wired up yet."""
@@ -139,7 +140,7 @@ def register_frame_routes(app: FastAPI, get_zigbee_service):
         of how any one frame is split.
         """
         try:
-            cells = [resolve_cell(d) for d in await _devices() if is_zigbee(d)]
+            cells = [resolve_cell(d) for d in await _devices() if is_framed(d)]
             cells.sort(key=lambda c: c["name"].lower())
             return {"success": True, "cells": cells, "total": len(cells)}
         except Exception as e:
@@ -231,7 +232,7 @@ def register_frame_routes(app: FastAPI, get_zigbee_service):
             skipped: List[str] = []
             for raw_ieee in raw_ieees:
                 ieee = str(raw_ieee or "").strip().lower()
-                if not ieee or ieee not in svc.devices:
+                if not ieee or not (ieee in svc.devices or is_lan_device(app, ieee)):
                     skipped.append(str(raw_ieee))
                     continue
                 _set_hidden(svc, ieee, hidden)

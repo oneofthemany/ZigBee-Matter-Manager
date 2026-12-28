@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS trace_chain ON trace (chain_id)
 
 # Engine devices whose changes the Zigbee path doesn't already log. Zigbee
 # ieees never contain "::"; virtual::weather and friends are too chatty.
-_LOGGED_PREFIXES = ("worker::", "alarm::", "user::", "camera::", "shelly::", "esphome::",
+_LOGGED_PREFIXES = ("worker::", "alarm::", "user::", "camera::", "shelly::", "esphome::", "huesync::",
                     "matter_", "nuki_")
 _SKIP_KEYS = {"last_seen", "last_update", "linkquality", "lqi", "rssi", "available_since"}
 

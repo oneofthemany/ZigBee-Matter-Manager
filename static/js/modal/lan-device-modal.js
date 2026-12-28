@@ -1,11 +1,12 @@
 /**
- * Shelly / ESPHome device modal. Controls come from the device's own `controls`
+ * Shelly / ESPHome / Hue Sync device modal. Controls come from the device's own `controls`
  * list (what its channels can do), readings from its state, so one layout
  * serves both. Reuses the #capModal shell. Backend: modules/lan_devices.py.
  */
 
 import { state } from '../state.js';
 import { escapeHtml } from '../utils.js';
+import { ensureChambers, renderChamberPicker } from '../chambers.js';
 import { dropSlider, holdSlider, onSliderSettled, renderAround, sliderAttrs, sliderValue } from '../slider-hold.js';
 
 // Readings shown when present; a channel suffix (_1, _2) is shown as "· 1".
@@ -51,6 +52,16 @@ function channelState(s, ep, multi) {
              color_temp: mireds ? Math.round(1e6 / mireds) : undefined };
 }
 
+function selectHtml(d, c, ep, multi) {
+    const now = d.state?.[c.command + (multi ? `_${ep}` : '')];
+    const id = `lan_${c.command}_${ep}`;
+    return `<div class="col-12 col-sm-6"><label class="form-label small mb-1" for="${id}">${escapeHtml(c.label)}</label>
+        <select class="form-select form-select-sm lan-select" id="${id}" data-cmd="${escapeHtml(c.command)}" data-ep="${ep}">
+            ${c.options.some(o => o.value === now) ? '' : '<option value="" selected disabled>—</option>'}
+            ${c.options.map(o => `<option value="${escapeHtml(o.value)}" ${o.value === now ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
+        </select></div>`;
+}
+
 function controlsHtml(d) {
     const controls = d.controls || [];
     if (!controls.length) return '<div class="text-muted small">This device reports readings only.</div>';
@@ -62,9 +73,9 @@ function controlsHtml(d) {
         // Controls are labelled "<channel name> On"; the name set on the device heads the group.
         const named = cs[0]?.label.replace(/ (On|Off|Toggle|Open|Close|Stop|Position|Brightness)$/, '');
         const heading = named && named !== cs[0].label ? named : `Channel ${ep}`;
-        const title = multi ? `<div class="small fw-semibold mb-1">${escapeHtml(heading)}
+        const title = multi || st.on !== undefined ? `<div class="small fw-semibold mb-1">${multi ? escapeHtml(heading) : 'Power'}
             ${st.on === undefined ? '' : `<span class="badge ${st.on ? 'bg-success' : 'bg-secondary'} ms-1">${st.on ? 'on' : 'off'}</span>`}</div>` : '';
-        const buttons = cs.filter(c => c.type !== 'slider').map(c => `
+        const buttons = cs.filter(c => !['slider', 'select'].includes(c.type)).map(c => `
             <button type="button" class="btn btn-sm ${c.command === 'on' ? 'btn-success' : c.command === 'off' ? 'btn-secondary' : 'btn-outline-primary'} lan-cmd"
                 data-cmd="${escapeHtml(c.command)}" data-ep="${ep}">${escapeHtml(c.label.replace(/^.* (?=(On|Off|Toggle|Open|Close|Stop)$)/, ''))}</button>`).join('');
         const sliders = cs.filter(c => c.type === 'slider').map(c => {
@@ -80,7 +91,9 @@ function controlsHtml(d) {
                     oninput="document.getElementById('${id}_v').textContent = this.value + '${unit}'"
                     onchange="window.lanSliderSend(this)">`;
         }).join('');
-        return `<div class="mb-3">${title}<div class="d-flex flex-wrap gap-2">${buttons}</div>${sliders}</div>`;
+        const selects = cs.filter(c => c.type === 'select').map(c => selectHtml(d, c, ep, multi)).join('');
+        return `<div class="mb-3">${title}<div class="d-flex flex-wrap gap-2">${buttons}</div>
+            ${selects ? `<div class="row g-2 mt-1">${selects}</div>` : ''}${sliders}</div>`;
     }).join('');
     const presses = controls.filter(c => c.command === 'press').map(c => `
         <button type="button" class="btn btn-sm btn-outline-secondary lan-cmd" data-cmd="press"
@@ -102,14 +115,18 @@ function render() {
             ${online}
             <span class="text-muted small">${escapeHtml(d.manufacturer)} ${escapeHtml(d.model || '')} · ${escapeHtml((d.ip_addresses || [])[0] || '')}</span>
         </div>
+        ${d.available === false && d.error ? `<div class="small text-danger mb-3">${escapeHtml(d.error)}</div>` : ''}
         ${readingsHtml(d.state || {})}
-        ${controlsHtml(d)}`);
+        ${controlsHtml(d)}
+        ${renderChamberPicker(d)}`);
     if (!drawn) return;     // the old buttons are still there, already wired
     body.querySelectorAll('.lan-cmd').forEach(b => b.addEventListener('click', async () => {
         b.disabled = true;
         await send(b.dataset.cmd, b.dataset.value ?? null, Number(b.dataset.ep) || null);
         b.disabled = false;
     }));
+    body.querySelectorAll('.lan-select').forEach(s => s.addEventListener('change',
+        () => send(s.dataset.cmd, s.value, Number(s.dataset.ep) || null)));
 }
 
 window.lanSliderSend = r => send(r.dataset.cmd, Number(r.value), Number(r.dataset.ep) || null);
@@ -150,6 +167,7 @@ export function openLanDeviceModal(ieee) {
     if (!modalEl) return;
     openIeee = ieee;
     render();
+    ensureChambers().then(() => { if (openIeee === ieee) render(); });
     window.addEventListener('zmm-device-updated', onUpdate);
     modalEl.addEventListener('hidden.bs.modal', () => {
         window.removeEventListener('zmm-device-updated', onUpdate);

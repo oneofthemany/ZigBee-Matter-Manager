@@ -22,9 +22,9 @@ function esc(s) {
     ));
 }
 
-/** True for devices the assign API will accept (Zigbee only, for now). */
+/** True for devices the assign API will accept: Zigbee and Wi-Fi ones. */
 export function isAssignable(device) {
-    return !!device && (!device.protocol || device.protocol === 'zigbee');
+    return !!device && (!device.protocol || device.protocol === 'zigbee' || !!device.lan_kind);
 }
 
 export function getChambers() {

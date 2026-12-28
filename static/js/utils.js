@@ -62,6 +62,7 @@ export function getTypeIcon(type) {
     if (type === 'Cover') return '<i class="fas fa-window-maximize text-info" title="Cover (Wi-Fi)"></i>';
     if (type === 'Sensor' || type === 'WiFi') return '<i class="fas fa-wifi text-info" title="Wi-Fi device"></i>';
     if (type === 'Camera') return '<i class="fas fa-video text-info" title="Camera"></i>';
+    if (type === 'HueSync') return '<i class="fas fa-display text-info" title="Hue sync box (Wi-Fi)"></i>';
     if (type === 'Television') return '<i class="fas fa-tv text-info" title="Television (HomeKit)"></i>';
     // Changed fa-wifi to fa-plug to better represent mains-powered devices
     if (type === 'Router') return '<i class="fas fa-plug text-success" title="Router (Mains)"></i>';

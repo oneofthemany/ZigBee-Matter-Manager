@@ -21,7 +21,7 @@ out), the Zigbee device database, names, automations, groups, zones, floor
 plan, Frames, workers, places, accounts (`auth.yaml`), presence, notification
 rules and channels, the push identity (`vapid.json` — a new one would silently
 unsubscribe every phone), house mode, the alarm and its PIN hashes, cameras,
-Shelly and ESPHome devices, HomeKit pairings, Matter storage and the TLS
+Shelly, ESPHome and Hue Sync devices, HomeKit pairings, Matter storage and the TLS
 certificate. The list is `BACKUP_MANIFEST` and `BACKUP_DIRS`.
 
 *Include history* adds the telemetry, Zigbee cache and energy (Octopus)

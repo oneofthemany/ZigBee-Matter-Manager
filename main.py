@@ -1039,11 +1039,13 @@ async def lifespan(app: FastAPI):
         await backup_scheduler.start()
         app.state.backup_scheduler = backup_scheduler
 
-        # Shelly and ESPHome on their local APIs. See docs/wifi-devices.md.
+        # Shelly, ESPHome and Hue Sync on their local APIs. See docs/wifi-devices.md.
         from modules.shelly import ShellyHub, set_shelly_hub
         from modules.esphome import ESPHomeHub, set_esphome_hub
+        from modules.huesync import HueSyncHub, set_huesync_hub
         lan_hubs = []
-        for hub_cls, setter in ((ShellyHub, set_shelly_hub), (ESPHomeHub, set_esphome_hub)):
+        for hub_cls, setter in ((ShellyHub, set_shelly_hub), (ESPHomeHub, set_esphome_hub),
+                                (HueSyncHub, set_huesync_hub)):
             hub = hub_cls(broadcast=broadcast_event, evaluate=zigbee_service.automation.evaluate)
             zigbee_service.automation.add_device_getter(hub.automation_devices)
             setter(hub)
@@ -1498,8 +1500,10 @@ register_logbook_routes(app)
 from routes.lan_device_routes import register_lan_device_routes
 from modules.shelly import get_shelly_hub
 from modules.esphome import get_esphome_hub
+from modules.huesync import get_huesync_hub
 register_lan_device_routes(app, "shelly", get_shelly_hub)
 register_lan_device_routes(app, "esphome", get_esphome_hub)
+register_lan_device_routes(app, "huesync", get_huesync_hub, switchable=True)
 from routes.esp_serial_routes import register_esp_serial_routes
 from modules.esp_serial import EspSerialManager, get_esp_serial_manager, set_esp_serial_manager
 # zigbee.port is read on every use, so the radio is never offered after a config change.

@@ -3,7 +3,10 @@
 Shelly and ESPHome devices on their **local** APIs — no vendor cloud. Add them
 under **Settings → APIs → Shelly / ESPHome** (admin); they then appear in the
 device list and behave like any Zigbee or Matter device: rule triggers,
-conditions and commands, notification rules, alarm zones, Frames, the swarm.
+conditions and commands, notification rules, alarm zones, Frames, rooms, the swarm.
+
+The Philips Hue sync box is built on the same parts and has its own page:
+[hue-sync.md](hue-sync.md).
 
 | Path | Role |
 |---|---|
@@ -97,6 +100,9 @@ Discovery lists `_esphomelib._tcp`, marking devices that need a key.
 
 Using a device is the ordinary `POST /api/device/command` (`device:write`) and
 `/api/devices` (`device:read`).
+
+Hue Sync uses the same routes, plus `/api/huesync/config` for its switch; its `POST`
+answers `{waiting: true}` until the box's button is held.
 
 Discovery is multicast: it finds devices on the hub's own network, and should
 be tried from the hub, not a laptop on Wi-Fi.

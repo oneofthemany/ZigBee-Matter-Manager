@@ -69,7 +69,9 @@ which readouts — from `/api/frames/auto`. Live **values** come from
 `state.deviceCache`, which the existing websocket already keeps current, so a
 state change re-renders one cell and never refetches the layout.
 
-Zigbee-only for now; the backend excludes everything else.
+Zigbee and Wi-Fi devices (Shelly, ESPHome, Hue Sync) have cells; the backend excludes
+everything else. A Wi-Fi cell is built from the device's own list of controls, and a
+control with fixed choices, such as the sync box's mode, is a drop-down.
 
 ### Quick actions
 
@@ -173,7 +175,7 @@ driven by the group's own `chamber` field.
 Saved frames live in `data/frames.json`. **A frame is only filters over the live
 hive** — it never stores device state, so it cannot go stale.
 
-Zigbee-only: AC units, media players and heating are not cells yet.
+Zigbee and Wi-Fi devices only: AC units, media players and heating are not cells yet.
 
 ## Chamber API
 

@@ -674,6 +674,15 @@ do_build() {
         log_to_build "EQ marker missing — inheriting WITH_EQ=${with_eq} from appender marker (legacy combined build)"
     fi
 
+    # ── Hue Sync choice: written only by build.sh; absent, it follows the appender. ──
+    local huesync_marker="${DATA_DIR}/data/state/huesync.enabled"
+    local with_huesync="$with_appender"
+    if [[ -f "$huesync_marker" ]]; then
+        with_huesync=$(tr -d '[:space:]' < "$huesync_marker")
+        [[ "$with_huesync" == "true" ]] || with_huesync="false"
+    fi
+    log_to_build "Hue Sync controller: WITH_HUESYNC=${with_huesync}"
+
     if [[ ! -f "$work_dir/Containerfile" ]]; then
         if [[ -f "$work_dir/build.sh" ]]; then
             log_to_build "Generating Containerfile via target tag's build.sh write_containerfile() (WITH_APPENDER=${with_appender}, WITH_EQ=${with_eq})"
@@ -684,6 +693,7 @@ do_build() {
                     CLONE_DIR="$work_dir" APP_DIR="$work_dir" \
                     WITH_APPENDER="$with_appender" \
                     WITH_EQ="$with_eq" \
+                    WITH_HUESYNC="$with_huesync" \
                         write_containerfile
                 fi
             ) >>"$BUILD_LOG" 2>&1 || true

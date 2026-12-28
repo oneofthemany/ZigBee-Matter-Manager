@@ -1,6 +1,6 @@
 """
 Setup API for Wi-Fi devices on a local API — /api/shelly/*, /api/esphome/*,
-admin-only like every integration's setup. Using the devices goes through the
+/api/huesync/*, admin-only like every integration's setup. Using the devices goes through the
 ordinary /api/devices and /api/device/command (device:read / device:write).
 See docs/wifi-devices.md.
 """
@@ -17,7 +17,9 @@ from modules.auth_middleware import require_scope
 logger = logging.getLogger("routes.lan_devices")
 
 
-def register_lan_device_routes(app: FastAPI, kind: str, get_hub: Callable[[], Any]) -> None:
+def register_lan_device_routes(app: FastAPI, kind: str, get_hub: Callable[[], Any],
+                               switchable: bool = False) -> None:
+    """``switchable``: the kind as a whole is switched on and off, through /config."""
     base = f"/api/{kind}"
 
     def _hub():
@@ -51,7 +53,19 @@ def register_lan_device_routes(app: FastAPI, kind: str, get_hub: Callable[[], An
             raise HTTPException(404, "No such device")
         return {"success": True}
 
+    async def read_config(_=Depends(require_scope("admin"))):
+        return _hub().status()
+
+    async def write_config(body: Dict[str, Any], _=Depends(require_scope("admin"))):
+        try:
+            return await _hub().set_enabled(body.get("enabled") is True)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
     # Fixed paths before /{dev_id}.
+    if switchable:
+        app.get(f"{base}/config")(read_config)
+        app.put(f"{base}/config")(write_config)
     app.get(base)(list_devices)
     app.post(f"{base}/discover")(discover)
     app.post(base)(add)

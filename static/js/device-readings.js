@@ -82,6 +82,7 @@ export function expectedState(device, command, value, endpoint) {
         case 'brightness':
         case 'level':
             // On/off is left alone: a level command doesn't switch a light on.
+            if (device?.lan_kind) { set('level', n); return d; }      // its `brightness` is 0-254
             set('brightness', n <= 100 ? n : Math.round(n / 2.54));
             return d;
         case 'color_temp':
@@ -106,7 +107,10 @@ export function expectedState(device, command, value, endpoint) {
             d.state = command === 'open' ? 'open' : 'closed';
             return d;
         default:
-            return null;
+            // A choice is reported under the name it is set by.
+            if (!device?.controls?.some(c => c.type === 'select' && c.command === command)) return null;
+            d[command] = value;
+            return d;
     }
 }
 

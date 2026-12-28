@@ -11,6 +11,7 @@ __pycache__/
 # Rust build artifacts (wheels are built in the container image)
 zmm_telemetry/target/
 zmm_eq/target/
+zmm_huesync/target/
 
 # Databases & their sidecars — runtime/test data, never source (any location).
 # Covers telemetry.duckdb, octopus.duckdb, test_*.duckdb, ad-hoc test DBs, plus

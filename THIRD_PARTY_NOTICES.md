@@ -83,7 +83,24 @@ The Coral M.2 kernel driver (`scripts/coral_driver.sh`) is built on the host
 from [KyleGospo/gasket-dkms](https://github.com/KyleGospo/gasket-dkms), a
 maintained fork of Google's gasket-driver (GPL-2.0).
 
+## Hue Sync controller
+
+`zmm_huesync/src/root-hsb.pem` is Signify's public root certificate for Philips Hue
+sync boxes, as distributed in [aiohuesyncbox](https://github.com/mvdwetering/aiohuesyncbox)
+(Apache-2.0).
+
+The `zmm_huesync` wheel is compiled from Rust crates listed with their exact versions
+in `zmm_huesync/Cargo.lock`, chiefly pyo3, ureq, rustls, x509-parser and serde_json
+(all available under Apache-2.0), rustls-webpki (ISC) and ring (Apache-2.0 AND ISC).
+The rest are under MIT, Apache-2.0, ISC, BSD-3-Clause, Unicode-3.0, Unlicense or
+CDLA-Permissive-2.0 terms.
+
+Philips Hue is a trademark of Signify. This project is not affiliated with or endorsed
+by Signify.
+
 ## Acknowledgements
+
+- **[huesyncbox](https://github.com/mvdwetering/huesyncbox)** — the Home Assistant integration whose controls the Hue Sync module follows. No source code from it is included.
 
 - **[zigpy](https://github.com/zigpy/zigpy) / [bellows](https://github.com/zigpy/bellows)** — the Zigbee stack this project is built on.
 - **[python-matter-server](https://github.com/home-assistant-libs/python-matter-server)** — the Home Assistant team's Matter/CHIP SDK wrapper, run as a managed subprocess for Matter support.

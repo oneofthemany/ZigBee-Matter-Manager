@@ -457,6 +457,8 @@ _prompt_manual_usb() {
 write_containerfile() {
     : "${WITH_APPENDER:=false}"
     : "${WITH_EQ:=$WITH_APPENDER}"
+    # An updater older than the crate sets nothing for it.
+    : "${WITH_HUESYNC:=$WITH_APPENDER}"
 
     cat > "$CLONE_DIR/Containerfile" << 'DOCKERFILE_TOP'
 # ─────────────────────────────────────────────────────────────────────────────
@@ -590,8 +592,8 @@ DOCKERFILE_TOP
     # Rust wheels — each crate independently optional. Built in their own
     # stages so the toolchain never ships in the app image, a lock change does
     # not recompile them, and editing one crate does not rebuild the other.
-    if [[ "$WITH_APPENDER" == true || "$WITH_EQ" == true ]]; then
-        info "Including Rust toolchain stage (appender=${WITH_APPENDER}, eq=${WITH_EQ})"
+    if [[ "$WITH_APPENDER" == true || "$WITH_EQ" == true || "$WITH_HUESYNC" == true ]]; then
+        info "Including Rust toolchain stage (appender=${WITH_APPENDER}, eq=${WITH_EQ}, huesync=${WITH_HUESYNC})"
         cat >> "$CLONE_DIR/Containerfile" << 'DOCKERFILE_RUST_TOOLCHAIN'
 
 # ── Stage: Rust toolchain (same Python as the app: wheels target its ABI) ──
@@ -635,6 +637,21 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
  && cd /src/zmm_eq \
  && maturin build --release --out /wheels
 DOCKERFILE_EQ_STAGE
+    fi
+
+    if [[ "$WITH_HUESYNC" == true ]]; then
+        info "Including zmm_huesync Hue Sync controller in image build"
+        cat >> "$CLONE_DIR/Containerfile" << 'DOCKERFILE_HUESYNC_STAGE'
+
+# ── Stage: zmm_huesync wheel (Hue Sync controller) ──
+FROM rust-toolchain AS wheel-huesync
+COPY zmm_huesync/ /src/zmm_huesync/
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/var/cache/cargo-target-huesync \
+    export CARGO_TARGET_DIR=/var/cache/cargo-target-huesync \
+ && cd /src/zmm_huesync \
+ && maturin build --release --locked --out /wheels
+DOCKERFILE_HUESYNC_STAGE
     fi
 
     # Everything but the app, tagged and reused whole. Rarest change first
@@ -721,6 +738,15 @@ RUN pip install --no-cache-dir /tmp/wheels/zmm_eq-*.whl && rm -rf /tmp/wheels
 DOCKERFILE_EQ
     fi
 
+    if [[ "$WITH_HUESYNC" == true ]]; then
+        cat >> "$CLONE_DIR/Containerfile" << 'DOCKERFILE_HUESYNC'
+
+# ── zmm_huesync (Hue Sync controller), built in the wheel-huesync stage ──
+COPY --from=wheel-huesync /wheels/ /tmp/wheels/
+RUN pip install --no-cache-dir /tmp/wheels/zmm_huesync-*.whl && rm -rf /tmp/wheels
+DOCKERFILE_HUESYNC
+    fi
+
     if [[ "$WITH_APPENDER" != true ]]; then
         info "Skipping zmm_telemetry Rust appender — Python executemany fallback will be used"
         cat >> "$CLONE_DIR/Containerfile" << 'DOCKERFILE_NOAPPENDER'
@@ -765,7 +791,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
 
 CMD ["python", "launcher.py"]
 DOCKERFILE_BOTTOM
-    ok "Containerfile written (appender=${WITH_APPENDER}, eq=${WITH_EQ})."
+    ok "Containerfile written (appender=${WITH_APPENDER}, eq=${WITH_EQ}, huesync=${WITH_HUESYNC})."
 
     cat > "$CLONE_DIR/.dockerignore" << 'DOCKERIGNORE'
 .git
@@ -789,6 +815,7 @@ screenshots
 
 zmm_telemetry/target
 zmm_eq/target
+zmm_huesync/target
 
 *.log
 *.tmp
@@ -1313,6 +1340,10 @@ ${BOLD}Options:${NC}
                      (default: off — needed for the Media-tab equaliser;
                      small, fast compile, independent of --with-appender)
   --no-eq            Explicitly skip the Rust EQ DSP (default)
+  --with-huesync     Build the Rust zmm_huesync controller into the image
+                     (default: follows --with-appender; without it, Hue Sync
+                     says it isn't in this build)
+  --no-huesync       Leave the Hue Sync controller out
   --help             Show this message
 
 ${BOLD}Environment:${NC}
@@ -1332,6 +1363,7 @@ INSTALL_AUTOSTART=true
 FORCE_REBUILD=false
 WITH_APPENDER=false   # Build the Rust zmm_telemetry wheel into the image.
 WITH_EQ=false         # Build the Rust zmm_eq wheel into the image. Default
+WITH_HUESYNC=         # Build the Rust zmm_huesync wheel; unset follows WITH_APPENDER
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -1347,10 +1379,13 @@ while [[ $# -gt 0 ]]; do
         --no-appender)      WITH_APPENDER=false; shift ;;
         --with-eq)          WITH_EQ=true;        shift ;;
         --no-eq)            WITH_EQ=false;       shift ;;
+        --with-huesync)     WITH_HUESYNC=true;   shift ;;
+        --no-huesync)       WITH_HUESYNC=false;  shift ;;
         --help|-h)      usage ;;
         *) die "Unknown argument: $1  (use --help)" ;;
     esac
 done
+: "${WITH_HUESYNC:=$WITH_APPENDER}"
 
 # =============================================================================
 # MAIN
@@ -1443,6 +1478,9 @@ fi
 # ── Persist appender choice for upgrades ─────────────────────────────────────
 APPENDER_MARKER="${DATA_DIR}/data/state/appender.enabled"
 EQ_MARKER="${DATA_DIR}/data/state/eq.enabled"
+HUESYNC_MARKER="${DATA_DIR}/data/state/huesync.enabled"
+echo "$WITH_HUESYNC" > "$HUESYNC_MARKER"
+ok "Hue Sync marker written: ${HUESYNC_MARKER} = ${WITH_HUESYNC}"
 if [[ "$WITH_APPENDER" == true ]]; then
     echo "true"  > "$APPENDER_MARKER"
     ok "Appender marker written: ${APPENDER_MARKER} = true"
