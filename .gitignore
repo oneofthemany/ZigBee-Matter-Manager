@@ -53,3 +53,5 @@ zmm_huesync/target/
 /.codegraph/.gitignore
 /.codegraph/
 /docs/plans/
+/.atlas/.gitignore
+/.atlas/.gitignore
