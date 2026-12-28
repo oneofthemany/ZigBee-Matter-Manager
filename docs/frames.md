@@ -122,14 +122,18 @@ a controller endpoint — from rendering as a switch.
 The optimistic update is applied **before** the request, not after it.
 `/api/device/command` doesn't answer until the radio has, which on a retrying
 device is seconds — long enough that a tile updated only on the reply reads as a
-dropped tap. `frames.js:optimisticDelta` writes the same state keys
-`actions.js:optimisticDeltaFor` does, so the websocket echo lands on top of the
-guess without the tile flipping back and forth, and a refused command rolls the
-guess back.
+dropped tap. Frames and the dashboard share one prediction
+(`device-readings.js:expectedState`) that writes the keys the device will report,
+so the websocket echo lands on top of the guess without the tile flipping back
+and forth. A refused command takes the guess back, except where the device has
+reported since. A reading never received shows as a dash, and a toggle from there
+guesses nothing.
 
-The unsuffixed `on` / `state` keys are only written for endpoint 1, matching
-`handlers/general.py:_update_state` — otherwise switching gang 2 would light up
-gang 1's toggle.
+The unsuffixed `on` / `state` / `brightness` keys are only written for the
+device's primary endpoint, matching
+`modules/endpoint_kind.py:primary_onoff_endpoint` — otherwise switching gang 2
+would light up gang 1's toggle. Brightness leaves on/off alone: a level command
+doesn't switch a light on.
 
 Sliders send on `change`, not `input`: one command per gesture rather than one
 per pixel. The value beside the slider tracks the finger in the meantime. An
