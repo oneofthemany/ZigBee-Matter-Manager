@@ -20,7 +20,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from modules import hue_presets, hue_stream, secrets_file
+from modules import hue_music, hue_stream, secrets_file
 from modules.discovery import _primary_ipv4
 from modules.huesync import NOT_BUILT, get_huesync_hub, zmm_huesync
 
@@ -114,7 +114,7 @@ class Sender:
     """The newest colours to the strip while the box streams, and the strip put back after."""
 
     def __init__(self, bridge, radio: Callable[[], Any], ping: Callable[[], Any], clock=time.monotonic, scale: float = 1.0,
-                 turn: Callable[[], Any] = lambda: hue_presets.tv_turn("")):
+                 turn: Callable[[], Any] = lambda: hue_music.tv_turn("")):
         self.bridge, self._radio, self._ping, self.clock, self.scale, self._turn = bridge, radio, ping, clock, scale, turn
         self.streaming = asyncio.Event()
         self.sent = self.failed = self.skipped = 0
@@ -397,7 +397,7 @@ class HueBridge:
         self.bridge = bridge
         self.sender = Sender(bridge, lambda: hue_stream.StripRadio(self._service(), self.cfg["strip"]),
                              lambda: hue_stream.ordinary_ping(self._service(), self.cfg["strip"]),
-                              turn=lambda: hue_presets.tv_turn(self.cfg["strip"]))
+                              turn=lambda: hue_music.tv_turn(self.cfg["strip"]))
         self.error = None
         if self._announce:
             await self._advertise(ip)

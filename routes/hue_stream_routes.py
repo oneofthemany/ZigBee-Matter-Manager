@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException
 
 from modules import hue_stream
 from modules.hue_bridge import get_hue_bridge
+from modules.hue_music import get_hue_music
 from modules.hue_presets import get_hue_presets
 from modules.auth_middleware import require_scope
 
@@ -30,6 +31,9 @@ def register_hue_stream_routes(app: FastAPI, get_zigbee_service: Callable[[], An
         presets = get_hue_presets()
         if presets is not None and str(body.get("ieee") or "") in presets.players:
             raise HTTPException(400, "The strip is playing a preset. Stop it first")
+        music = get_hue_music()
+        if music is not None and str(body.get("ieee") or "") in music.followers:
+            raise HTTPException(400, "The strip is following music. Stop that first")
         try:
             hue_stream.start_test(get_zigbee_service(), str(body.get("ieee") or ""))
         except ValueError as e:

@@ -31,7 +31,7 @@ function body(ieee) {
             ${motion ? `<div><div class="small text-muted mb-1">Speed</div><div class="btn-group" role="group" aria-label="Speed">${s.speeds.map(v => pick(`data-preset-speed="${escapeHtml(v)}"`, v === speed, escapeHtml(v[0].toUpperCase() + v.slice(1)))).join('')}</div></div>` : ''}
             ${s.playing ? '<button type="button" class="btn btn-sm btn-outline-danger ms-auto" data-preset-stop>Stop</button>' : ''}
         </div>
-        ${s.playing ? `<div class="small text-muted mt-2" role="status">${s.waiting ? 'The strip is following the TV. The preset comes back afterwards.' : 'The brightness slider sets the preset\'s brightness. Stop puts the strip back as it was.'}</div>` : ''}
+        ${s.playing ? `<div class="small text-muted mt-2" role="status">${s.waiting ? `The strip is following the ${escapeHtml(s.waiting)}. The preset comes back afterwards.` : 'The brightness slider sets the preset\'s brightness. Stop puts the strip back as it was.'}</div>` : ''}
         ${s.problem ? `<div class="small text-danger mt-2 text-break">${escapeHtml(s.problem)}</div>` : ''}
         ${s.playing && s.motion && s.others?.playing?.count ? `<div class="small text-muted mt-2">Other Zigbee devices answer in ${times(s.others.playing)} (typical / slow); before the preset, ${times(s.others.before)}.</div>` : ''}`;
 }

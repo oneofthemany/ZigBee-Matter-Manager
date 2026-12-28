@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import zigpy.types as t
 
-from modules.hue_presets import before_group
+from modules.hue_music import before_group
 from modules.endpoint_kind import LIGHT, classify_device_endpoint
 import asyncio
 import os

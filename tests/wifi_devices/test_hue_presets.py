@@ -203,7 +203,7 @@ async def _interrupted(c: Checker) -> None:
             def latest(self, after):
                 self.n += 1
                 return self.n, [(i, 1.0, 0.3, 0.3) for i in range(7)]
-        tv = B.Sender(Tv(), lambda: strip, lambda: _ping, scale=SCALE, turn=lambda: P.tv_turn(STRIP))
+        tv = B.Sender(Tv(), lambda: strip, lambda: _ping, scale=SCALE, turn=lambda: P.turn(STRIP, "TV"))
         fades = lambda: [struct.unpack_from("<H", f, 4)[0] for f in strip.frames]
         await hub.start(STRIP, "christmas", True, "slow")
         await until(lambda: hub.players[STRIP].sent > 2)
@@ -235,7 +235,7 @@ async def _interrupted(c: Checker) -> None:
         c.check("with no preset", len(strip.frames) == n)
         await tv.close()
         P.set_hue_presets(None)
-        async with P.tv_turn(STRIP) as turn:
+        async with P.turn(STRIP, "TV") as turn:
             c.check("TV sync works with no presets loaded", turn.before is None and not turn.returns())
 
 

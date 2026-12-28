@@ -18,6 +18,8 @@ has to stay, unless the lights are one Play gradient strip: then
 | `data/hue_bridge.json` | which box and strip it serves |
 | `modules/hue_presets.py`, `static/js/hue-presets.js` | the strip's [colour presets](#colour-presets) |
 | `data/hue_presets.json` | the preset that is playing, and how the strip was before it |
+| `modules/hue_music.py`, `static/js/hue-music.js` | the strip [following music](#following-music) |
+| `data/hue_music.json` | the zone, colours and timing each strip follows |
 | `modules/hue_stream.py`, `static/js/hue-stream-test.js` | the [strip speed test](#strip-speed-test) |
 | `data/huesync_devices.json` | on or off, and the boxes |
 | `config/secrets.yaml` → `huesync` | each box's access key (0600) |
@@ -158,7 +160,8 @@ Anyone who may control the strip can use them; no sync box is needed.
 A preset plays until it is stopped, the strip is switched off, or an ordinary command sets its
 colour or white, from ZMM, a group, an automation or MQTT. It comes back when ZMM restarts, unless
 the strip was switched off meanwhile. **TV sync goes first:** the preset waits and comes back when
-sync ends. It can't start during TV sync or the speed test.
+sync ends. It gives way to [music](#following-music) in the same way. It can't start during either,
+or during the speed test.
 
 A moving preset sends five messages a second for as long as it plays, each fading until the next is
 due. The card shows how long other Zigbee devices took to answer before and while it plays. A
@@ -167,6 +170,35 @@ that lost power forgets it. No preset flashes faster than once in four seconds.
 
 The gradient message follows
 [bifrost's description](https://github.com/chrivers/bifrost/blob/master/doc/hue-zigbee-format.md).
+
+## Following music
+
+A strip can follow the music of an [OpenZone](open-zone.md) zone, whatever the zone plays. A zone
+can be a single speaker; music cast straight to a speaker, outside a zone, isn't followed. Choose
+the zone under **Music** on the strip's **Control** tab. From then on the strip follows whenever
+that zone plays, and goes back to how it was, off included, when the zone stops or pauses. If the
+strip was off, the music switches it on.
+
+- **Colours** are those of any preset. They travel round the strip faster when the music is
+  fuller: once a minute at the calmest, once in 7 seconds at the most.
+- **Brightness** pulses with the bass. The strip's ordinary slider sets the most it reaches.
+- **Timing** makes the lights earlier or later in steps of 25 ms, up to 500. ZMM already allows for
+  how long the radio takes, so change it only if the lights look out.
+- **Nothing** stops following.
+
+Switching the strip off, or giving it a colour or white from anywhere in ZMM, ends following until
+the zone next starts; pressing the zone starts it again at once.
+
+**TV sync goes first, then music, then a preset.** Each comes back when the one above it ends, if
+it is still wanted.
+
+Brightness never rises more than three times in a second, and between beats the strip dims but
+doesn't go dark. Loudness is judged against the last half minute, so a quiet passage is calm.
+The strip gets at most 15 messages a second; when the radio is slow, late ones are dropped, not
+queued. The card shows how long other Zigbee devices take to answer meanwhile.
+
+OpenZone only copies a short piece of the sound it is playing, on its own thread, and only while a
+strip follows; everything else happens outside it ([open-zone.md A.1](open-zone.md#a1-threading)).
 
 ## Strip speed test
 

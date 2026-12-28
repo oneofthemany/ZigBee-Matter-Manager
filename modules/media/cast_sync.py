@@ -2748,6 +2748,16 @@ class OpenZone:
         except Exception as e:
             logger.debug(f"Sync spectrum feed stopped: {e}")
 
+    async def hearing(self, ahead_s: float, frames: int) -> Optional[np.ndarray]:
+        """The frames the speakers play from ahead_s from now, for an observer; None when there are none.
+        A coroutine so ZoneLoop runs it on this loop, the only one that may read the ring (§A.1)."""
+        src = self._source
+        if not self.running or self._preroll or src is None:
+            return None
+        lag = self._target_lag if self._target_lag is not None else getattr(src, "delay_s", 0.0)
+        n0 = int((time.monotonic() - self._epoch - lag + ahead_s) * RATE)
+        return src.peek(n0, frames) if n0 >= max(0, src.earliest_sample()) else None
+
     def _sample_row(self, st: _Stream, kind: str, lag: Optional[float] = None,
                     error: Optional[float] = None) -> dict:
         return {"session_id": self._session_id,

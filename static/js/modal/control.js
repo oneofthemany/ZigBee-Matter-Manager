@@ -10,6 +10,7 @@ import { renderScheduleSection, bindScheduleEvents } from './schedule.js';
 import { UNKNOWN, anyTrue, isClosed, isOnAt, meterReading, reading, show } from '../device-readings.js';
 import { sliderAttrs, sliderValue } from '../slider-hold.js';
 import { stripPresetsHtml } from '../hue-presets.js';
+import { stripMusicHtml } from '../hue-music.js';
 
 const log = zmmLog('modal-control');
 
@@ -994,7 +995,7 @@ export function renderControlTab(device) {
         });
     }
 
-    html += stripPresetsHtml(device);
+    html += stripPresetsHtml(device) + stripMusicHtml(device);
 
     // Show Button/Remote Actions
     if (device.capabilities && Array.isArray(device.capabilities)) {

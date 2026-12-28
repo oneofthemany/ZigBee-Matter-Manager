@@ -8,7 +8,7 @@ import time
 from typing import Dict, Any, List, Optional
 from modules.error_handler import with_retries
 from modules.packet_stats import packet_stats
-from modules.hue_presets import before_command
+from modules.hue_music import before_command
 
 logger = logging.getLogger("device.commands")
 

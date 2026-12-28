@@ -2,7 +2,8 @@
 Colour presets for Hue gradient strips (docs/hue-sync.md, "Colour presets").
 
 Moving presets stream frames, as TV sync does; a still one is a single gradient message the
-strip keeps by itself. One sender owns a strip at a time: TV sync, then its preset.
+strip keeps by itself. One sender owns a strip at a time: TV sync, then music (hue_music), then
+its preset.
 """
 
 import asyncio
@@ -52,6 +53,17 @@ def _rgb(colour: str) -> tuple:
     return tuple(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
 
 
+def palette(preset: str) -> List[tuple]:
+    return [_rgb(c) for c in PRESETS[preset]["colours"]]
+
+
+def along(colours: List[tuple], at: float) -> tuple:
+    """The colour `at` laps along the palette, blended with the next."""
+    at = at % 1 * len(colours)
+    a, b, part = colours[int(at) % len(colours)], colours[(int(at) + 1) % len(colours)], at % 1
+    return tuple(x + (y - x) * part for x, y in zip(a, b))
+
+
 def _wander(zone: int, t: float, beat: float) -> float:
     """0-1, gliding from one target to the next. The same for the same moment."""
     n = math.floor(t / beat)
@@ -62,16 +74,14 @@ def _wander(zone: int, t: float, beat: float) -> float:
 def colours(preset: str, t: float, zones: int, speed: str, brightness: float) -> List[tuple]:
     """(level, x, y) for each zone, t seconds in."""
     p = PRESETS[preset]
-    palette, twinkle, burst = [_rgb(c) for c in p["colours"]], p.get("twinkle", 0), p.get("burst")
+    round_strip, twinkle, burst = palette(preset), p.get("twinkle", 0), p.get("burst")
     flash, centre = 0.0, 0
     if burst:
         n, into = divmod(t, burst)
         flash, centre = max(0.0, 1 - into / BURST_FADE_S), random.Random(f"burst:{int(n)}").randrange(zones)
     out = []
     for i in range(zones):
-        at = (i / zones - t / LAP_S[speed]) % 1 * len(palette)
-        a, b, part = palette[int(at) % len(palette)], palette[(int(at) + 1) % len(palette)], at % 1
-        r, g, bl = (x + (y - x) * part for x, y in zip(a, b))
+        r, g, bl = along(round_strip, i / zones - t / LAP_S[speed])
         level = 1 - twinkle * _wander(i, t, p["beat"]) if twinkle else 1.0
         white = flash * max(0.0, 1 - abs(i - centre) / 3)
         r, g, bl, level = (v + (1 - v) * white for v in (r, g, bl, level))
@@ -212,8 +222,8 @@ class Player:
         return False
 
 
-class TvTurn:
-    """What TV sync needs to know about the preset it displaces."""
+class Turn:
+    """What TV sync or music needs to know about the preset it displaces."""
 
     def __init__(self, presets: Optional["HuePresets"], ieee: str):
         self._presets, self._ieee = presets, ieee
@@ -233,7 +243,7 @@ class HuePresets:
         self._ping = ping or (lambda ieee: hue_stream.ordinary_ping(self._service(), ieee))
         self._file = Path(data_dir or os.environ.get("ZMM_DATA_DIR", "./data")) / "hue_presets.json"
         self.players: Dict[str, Player] = {}
-        self._tv: set = set()
+        self._waiting: Dict[str, str] = {}      # strip -> what it follows instead: TV or music
         self._baseline: Dict[str, Any] = {}
         self._lock = asyncio.Lock()
         self._leaving: set = set()
@@ -279,7 +289,7 @@ class HuePresets:
                "speeds": list(LAP_S), "playing": None}
         if p:
             out.update(playing=p.cfg["preset"], motion=p.cfg["motion"], speed=p.cfg["speed"], problem=p.problem,
-                       waiting=ieee in self._tv, sent=p.sent, failed=p.failed,
+                       waiting=self._waiting.get(ieee), sent=p.sent, failed=p.failed,
                        others={"playing": hue_stream.spread(list(p.pings)), "before": self._baseline.get(ieee, {}).get("times")})
         return out
 
@@ -295,8 +305,9 @@ class HuePresets:
                 player.changed.set()
                 self._save()
                 return
-            if ieee in self._tv:
-                raise ValueError("The strip is following the TV. Switch light sync off first")
+            if ieee in self._waiting:
+                raise ValueError("The strip is following the TV. Switch light sync off first" if self._waiting[ieee] == "TV"
+                                 else "The strip is following the music. Stop that first")
             radio = self._radio(ieee)       # raises for anything but a strip
             await self._measure_before(ieee)
             before = await radio.capture()
@@ -323,10 +334,10 @@ class HuePresets:
             self._baseline[ieee] = {"at": time.monotonic(), "times": hue_stream.spread(times)}
 
     async def stop(self, ieee: str) -> None:
-        """The strip as it was before the preset. During TV sync, that is done when the TV ends."""
+        """The strip as it was before the preset. During TV sync or music, that is done when they end."""
         async with self._lock:
             player = self._drop(ieee)
-            if player and ieee not in self._tv:
+            if player and ieee not in self._waiting:
                 await player.restore()
 
     def _drop(self, ieee: str) -> Optional[Player]:
@@ -347,22 +358,22 @@ class HuePresets:
             return True
         if command in ENDS or command == "brightness":
             async with self._lock:
-                if self._drop(ieee) and ieee not in self._tv:
+                if self._drop(ieee) and ieee not in self._waiting:
                     await player.leave()
         return False
 
     @contextlib.asynccontextmanager
-    async def tv(self, ieee: str):
-        """Around TV sync: the preset waits, and comes back unless it was ended meanwhile."""
+    async def turn(self, ieee: str, what: str):
+        """Around TV sync or music: the preset waits, and comes back unless it was ended meanwhile."""
         async with self._lock:
-            self._tv.add(ieee)
+            self._waiting[ieee] = what
             if ieee in self.players:
                 await self.players[ieee].pause()
-            turn = TvTurn(self, ieee)
+            turn = Turn(self, ieee)
         try:
             yield turn
         finally:
-            self._tv.discard(ieee)
+            self._waiting.pop(ieee, None)
             if ieee in self.players:
                 self.players[ieee].play()
 
@@ -379,9 +390,9 @@ def set_hue_presets(p: Optional[HuePresets]) -> None:
     _presets = p
 
 
-def tv_turn(ieee: str):
-    """An async context giving a TvTurn, held for as long as TV sync has the strip."""
-    return _presets.tv(ieee) if _presets is not None else contextlib.nullcontext(TvTurn(None, ieee))
+def turn(ieee: str, what: str):
+    """An async context giving a Turn, held for as long as `what` (TV or music) has the strip."""
+    return _presets.turn(ieee, what) if _presets is not None else contextlib.nullcontext(Turn(None, ieee))
 
 
 async def before_command(ieee: str, command: str, value: Any = None) -> bool:
@@ -392,9 +403,13 @@ async def before_group(ieee: str, command: Dict[str, Any]) -> bool:
     """before_command for a group's command. True: nothing is left to send to this member."""
     if _presets is None or str(ieee) not in _presets.players:
         return False
+    return await group_command(ieee, command, before_command)
+
+
+async def group_command(ieee: str, command: Dict[str, Any], ask: Callable) -> bool:
     if str(command.get("state", "")).upper() == "OFF":
-        await before_command(ieee, "off")
+        await ask(ieee, "off")
     for key in ("color_temp", "hs_color"):
         if key in command:
-            await before_command(ieee, key, command[key])
-    return "brightness" in command and await before_command(ieee, "brightness", int(command["brightness"]) / 2.54)
+            await ask(ieee, key, command[key])
+    return "brightness" in command and await ask(ieee, "brightness", int(command["brightness"]) / 2.54)
