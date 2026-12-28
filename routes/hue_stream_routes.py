@@ -1,0 +1,34 @@
+"""The Hue strip speed test: /api/huesync/strip-test, admin-only (docs/hue-sync.md)."""
+
+from __future__ import annotations
+
+from typing import Any, Callable, Dict
+
+from fastapi import Depends, FastAPI, HTTPException
+
+from modules import hue_stream
+from modules.auth_middleware import require_scope
+
+
+def register_hue_stream_routes(app: FastAPI, get_zigbee_service: Callable[[], Any]) -> None:
+    """Register before the Hue Sync setup routes, whose /{dev_id} would take this path."""
+
+    def view() -> Dict[str, Any]:
+        return {**hue_stream.test_status(), "strips": hue_stream.strips(get_zigbee_service())}
+
+    @app.get("/api/huesync/strip-test")
+    async def read_strip_test(_=Depends(require_scope("admin"))):
+        return view()
+
+    @app.post("/api/huesync/strip-test")
+    async def start_strip_test(body: Dict[str, Any], _=Depends(require_scope("admin"))):
+        try:
+            hue_stream.start_test(get_zigbee_service(), str(body.get("ieee") or ""))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return view()
+
+    @app.delete("/api/huesync/strip-test")
+    async def stop_strip_test(_=Depends(require_scope("admin"))):
+        await hue_stream.stop_test()
+        return view()

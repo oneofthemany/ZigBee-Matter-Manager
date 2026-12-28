@@ -95,6 +95,9 @@ in `zmm_huesync/Cargo.lock`, chiefly pyo3, ureq, rustls, x509-parser and serde_j
 The rest are under MIT, Apache-2.0, ISC, BSD-3-Clause, Unicode-3.0, Unlicense or
 CDLA-Permissive-2.0 terms.
 
+The colour message format in `modules/hue_stream.py` follows
+[bifrost](https://github.com/chrivers/bifrost) (GPL-3.0).
+
 Philips Hue is a trademark of Signify. This project is not affiliated with or endorsed
 by Signify.
 

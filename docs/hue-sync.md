@@ -12,6 +12,7 @@ light effects through the bridge it was set up with, so the bridge has to stay.*
 | `modules/huesync.py` | the box as a ZMM device; switching Hue Sync on and off |
 | `modules/lan_devices.py`, `routes/lan_device_routes.py` | shared with [Shelly and ESPHome](wifi-devices.md) |
 | `static/js/lan-devices-settings.js`, `static/js/modal/lan-device-modal.js` | setup, the box's window |
+| `modules/hue_stream.py`, `static/js/hue-stream-test.js` | the [strip speed test](#strip-speed-test) |
 | `data/huesync_devices.json` | on or off, and the boxes |
 | `config/secrets.yaml` → `huesync` | each box's access key (0600) |
 
@@ -80,6 +81,51 @@ python3 tests/wifi_devices/run_all.py    # the box tests need the wheel installe
 ```
 
 The tests run against a stand-in box with its own certificates, never a real one.
+
+## Strip speed test
+
+Finds out how fast this hub's Zigbee radio can stream colours to a Hue Play gradient
+strip (LCX001 to LCX003), which decides whether ZMM could ever take the bridge's place.
+It appears on the Hue Sync page once such a strip has joined ZMM, and does nothing
+until an admin starts it.
+
+**While the strip is on ZMM it does not follow the TV:** the box still sends its
+colours to the bridge.
+
+### Moving the strip to ZMM
+
+1. Note the strip's 6-character serial number: it is printed on its controller, and shown in the
+   Hue app under the light's settings. It is what brings the strip back.
+2. In ZMM, open the network to new devices (Permit join).
+3. In the Hue app, delete the strip. That resets it, and it looks for a new network.
+   If it doesn't appear in ZMM within a minute or two, switch it off at the wall for ten seconds.
+4. Open **Settings → APIs → Hue Sync**: the test is at the bottom.
+
+### Moving it back
+
+1. In ZMM, remove the strip.
+2. In the Hue app, add a light and enter the serial number.
+3. Deleting the strip took it out of the TV area, so set the entertainment area up again,
+   and choose it for the sync box in the app.
+
+Source for deleting and re-adding by serial number:
+[Zigbee2MQTT's notes on Philips lights](https://www.zigbee2mqtt.io/devices/929002994901.html#pairing).
+
+### What it does
+
+It times ordinary messages for 30 seconds, then streams a moving rainbow at 5, 10, 15 and 25
+colours a second for a minute each. A small read from another mains-powered device every
+2 seconds shows what the streaming does to everything else. All zones go in one message, straight
+to the radio library at low priority, unacknowledged, one at a time; colours due while one is
+still going out are dropped, never queued.
+
+It stops by itself after 5 failures in a row, or when over half of 5 seconds' colours were
+dropped, and skips the faster speeds. However it ends, the strip gets back its colour,
+brightness and on/off. The results stay on the page until ZMM restarts.
+
+**Others** is how long another device took to answer: compare it with the Quiet row.
+**Colours** is how long the radio took to send one colour message and confirm it. That is not proof that the
+strip showed it: watch it for smoothness.
 
 ## Not included
 

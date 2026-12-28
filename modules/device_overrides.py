@@ -74,8 +74,14 @@ MANUFACTURER_PROFILES = {
 }
 
 
-def get_manufacturer_profile(cluster_id: int) -> Optional[Dict]:
+# Hue lights use 0xFC01 too, for fast colour messages.
+PHILIPS_FC01 = {"name": "Philips Entertainment", "manufacturer_code": 0x100B, "requires_mfr_code": True}
+
+
+def get_manufacturer_profile(cluster_id: int, manufacturer: str = "") -> Optional[Dict]:
     """Get manufacturer profile for a cluster if one exists."""
+    if cluster_id == 0xFC01 and any(n in manufacturer.lower() for n in ("signify", "philips")):
+        return PHILIPS_FC01
     return MANUFACTURER_PROFILES.get(cluster_id)
 
 

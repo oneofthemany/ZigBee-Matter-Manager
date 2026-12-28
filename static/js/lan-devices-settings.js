@@ -4,6 +4,7 @@
    Backend: routes/lan_device_routes.py — docs/wifi-devices.md. */
 
 import { escapeHtml } from './utils.js';
+import { mountStripTest } from './hue-stream-test.js';
 
 const KINDS = {
     shelly: {
@@ -101,7 +102,7 @@ export function lanSectionHtml(kind) {
                 <button type="button" class="btn btn-sm btn-link d-none" id="${kind}_cancel">Cancel</button>
             </div>
             <div id="${kind}_msg" class="small mt-2" role="status"></div>
-        </div></div></div>`;
+        </div></div>${kind === 'huesync' ? '<div id="huesync_strip"></div>' : ''}</div>`;
 }
 
 let editing = {};
@@ -193,6 +194,7 @@ async function loadSwitch(kind) {
 
 export function loadLanSection(kind) {
     if (KINDS[kind].switchable) loadSwitch(kind);
+    if (kind === 'huesync') mountStripTest(document.getElementById('huesync_strip'));
     else renderList(kind);
     const on = (id, fn) => document.getElementById(`${kind}_${id}`)?.addEventListener('click', fn);
     on('cancel', () => resetForm(kind));

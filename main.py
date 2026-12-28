@@ -1503,6 +1503,8 @@ from modules.esphome import get_esphome_hub
 from modules.huesync import get_huesync_hub
 register_lan_device_routes(app, "shelly", get_shelly_hub)
 register_lan_device_routes(app, "esphome", get_esphome_hub)
+from routes.hue_stream_routes import register_hue_stream_routes
+register_hue_stream_routes(app, get_zigbee_service)
 register_lan_device_routes(app, "huesync", get_huesync_hub, switchable=True)
 from routes.esp_serial_routes import register_esp_serial_routes
 from modules.esp_serial import EspSerialManager, get_esp_serial_manager, set_esp_serial_manager
