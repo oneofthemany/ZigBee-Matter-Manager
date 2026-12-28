@@ -18,6 +18,8 @@ ureq = { version = "2.12", default-features = false, features = ["tls"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 x509-parser = "0.18"
 serde_json = "1"
+# rustls has no DTLS and no shared-key ciphers, which the colour stream needs.
+openssl = "0.10"
 
 [profile.release]
 lto = true

@@ -1053,6 +1053,12 @@ async def lifespan(app: FastAPI):
             lan_hubs.append(hub)
         app.state.lan_hubs = lan_hubs
 
+        # In the Hue bridge's place for the TV strip. See docs/hue-sync.md.
+        from modules.hue_bridge import HueBridge, set_hue_bridge
+        hue_bridge = HueBridge(get_zigbee_service)
+        set_hue_bridge(hue_bridge)
+        await hue_bridge.start()
+
         # Journeys: its own DuckDB file and worker thread — DuckDB is
         # single-writer per file, so journeys never share a database.
         journey_manager = JourneyManager()
@@ -1262,6 +1268,10 @@ async def lifespan(app: FastAPI):
     from modules.messages_store import get_message_store as _gms
     if _gms() is not None:
         await _gms().stop()
+
+    # Before the radio stops: it puts the strip back.
+    if get_hue_bridge() is not None:
+        await get_hue_bridge().close()
 
     # 2. services
     if zigbee_service.multipan and zigbee_service.multipan.is_running:
@@ -1505,6 +1515,9 @@ register_lan_device_routes(app, "shelly", get_shelly_hub)
 register_lan_device_routes(app, "esphome", get_esphome_hub)
 from routes.hue_stream_routes import register_hue_stream_routes
 register_hue_stream_routes(app, get_zigbee_service)
+from routes.hue_bridge_routes import register_hue_bridge_routes
+from modules.hue_bridge import get_hue_bridge
+register_hue_bridge_routes(app, get_hue_bridge)
 register_lan_device_routes(app, "huesync", get_huesync_hub, switchable=True)
 from routes.esp_serial_routes import register_esp_serial_routes
 from modules.esp_serial import EspSerialManager, get_esp_serial_manager, set_esp_serial_manager

@@ -767,7 +767,7 @@ Access at **http://YOUR_IP:8000**. All tabs update in real time over the WebSock
 | **Heating** | `heating_advisor.py`, `heating_controller.py`, `thermal_profile.py`, `solar_gain.py`, `radiator_sizing.py` | Modelling and active multi-zone control |
 | **Energy** | `modules/octopus.py` | Smart-meter consumption, tariffs, Home Mini demand |
 | **Media** | `modules/media/` + `zmm_eq` (Rust) | Players, OpenZone sync, server-side EQ, TTS, therapy synth |
-| **Hue Sync** | `modules/huesync.py` + `zmm_huesync` (Rust) | Philips Hue HDMI sync box: power, light sync, mode, intensity, brightness, input |
+| **Hue Sync** | `modules/huesync.py` + `zmm_huesync` (Rust) | Philips Hue HDMI sync box: power, light sync, mode, intensity, brightness, input; can take the Hue bridge's place for a Play gradient strip (`modules/hue_bridge.py`) |
 | **Journeys & Fuel** | `modules/journeys.py`, `modules/fuel/` | Trip segmentation, driving behaviour, regional fuel providers |
 | **Beekeeper** | sidecar process + `modules/adblock.py` | DNS sinkhole and its loopback control bridge |
 | **Presence** | `presence_users.py`, `places.py`, `zones.py` | People, shared geofences, RSSI room occupancy |

@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict
 from fastapi import Depends, FastAPI, HTTPException
 
 from modules import hue_stream
+from modules.hue_bridge import get_hue_bridge
 from modules.auth_middleware import require_scope
 
 
@@ -22,6 +23,9 @@ def register_hue_stream_routes(app: FastAPI, get_zigbee_service: Callable[[], An
 
     @app.post("/api/huesync/strip-test")
     async def start_strip_test(body: Dict[str, Any], _=Depends(require_scope("admin"))):
+        bridge = get_hue_bridge()
+        if bridge is not None and bridge.sender is not None and bridge.sender.streaming.is_set():
+            raise HTTPException(400, "The strip is following the TV. Switch light sync off first")
         try:
             hue_stream.start_test(get_zigbee_service(), str(body.get("ieee") or ""))
         except ValueError as e:

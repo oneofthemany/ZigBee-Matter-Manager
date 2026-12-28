@@ -103,6 +103,7 @@ BACKUP_MANIFEST = [
     "data/shelly_devices.json",
     "data/esphome_devices.json",
     "data/huesync_devices.json",
+    "data/hue_bridge.json",
 
     "data/backup_schedule.json",
 ]

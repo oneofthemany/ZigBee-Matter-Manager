@@ -3,7 +3,9 @@
 //! One thread per box owns its connection: it polls, sends commands in order and
 //! hands Python JSON events. Python never waits on the box.
 
+mod bridge;
 mod client;
+mod colour;
 mod state;
 mod tls;
 
@@ -196,6 +198,23 @@ impl SyncBox {
         }
     }
 
+    /// The bridge the box uses, as JSON. Blocks.
+    fn bridge(&self, py: Python<'_>) -> PyResult<String> {
+        py.detach(|| self.with_client(|c| c.get("/hue"))).map(|v| state::bridge(&v).to_string()).map_err(PyValueError::new_err)
+    }
+
+    /// Point the box at a bridge; it takes some seconds to change over. Blocks.
+    fn use_bridge(&self, py: Python<'_>, id: &str, username: &str, client_key: &str) -> PyResult<()> {
+        let body = json!({ "bridgeUniqueId": id, "username": username, "clientKey": client_key });
+        py.detach(|| self.with_client(|c| c.call("PUT", "/hue", Some(&body)))).map(|_| ()).map_err(PyValueError::new_err)
+    }
+
+    /// Choose the area to sync. Blocks.
+    fn use_area(&self, py: Python<'_>, area: &str) -> PyResult<()> {
+        let body = json!({ "groupId": area });
+        py.detach(|| self.with_client(|c| c.call("PUT", "/hue", Some(&body)))).map(|_| ()).map_err(PyValueError::new_err)
+    }
+
     /// Give up ZMM's own registration. Blocks.
     fn unregister(&self, py: Python<'_>, registration_id: &str) -> PyResult<()> {
         if registration_id.is_empty() || !registration_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
@@ -248,9 +267,76 @@ impl SyncBox {
     }
 }
 
+/// Stands in for a Hue bridge; see bridge.rs. `config` is JSON.
+#[pyclass]
+struct HueBridge {
+    config: String,
+    server: Mutex<Option<bridge::Server>>,
+}
+
+#[pymethods]
+impl HueBridge {
+    #[new]
+    fn new(config: String) -> Self {
+        HueBridge { config, server: Mutex::new(None) }
+    }
+
+    // The keys stay out of anything Python might log.
+    fn __repr__(&self) -> String {
+        "HueBridge()".into()
+    }
+
+    /// Opens both ports, or says why it couldn't. `on_event` gets JSON: `stream` or `problem`.
+    fn start(&self, on_event: Py<PyAny>) -> PyResult<(u16, u16)> {
+        let mut held = self.server.lock().unwrap();
+        if held.is_some() {
+            return Err(PyRuntimeError::new_err("already started"));
+        }
+        let value: Value = serde_json::from_str(&self.config).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let cfg = bridge::Config::from_json(&value).map_err(PyValueError::new_err)?;
+        let emit = move |event: Value| {
+            Python::attach(|py| {
+                let _ = on_event.call1(py, (event.to_string(),));
+            });
+        };
+        let server = bridge::Server::start(cfg, Box::new(emit)).map_err(PyValueError::new_err)?;
+        let ports = (server.https.port(), server.stream.port());
+        *held = Some(server);
+        Ok(ports)
+    }
+
+    /// Returns once the ports are closed. Blocks.
+    fn stop(&self, py: Python<'_>) {
+        // Without the interpreter lock: a last event needs it.
+        py.detach(|| {
+            let server = self.server.lock().unwrap().take();
+            if let Some(mut s) = server {
+                s.stop();
+            }
+        });
+    }
+
+    /// Colours newer than `after`, as (number, [(channel, brightness, x, y)]), else None.
+    fn latest(&self, after: u64) -> Option<(u64, Vec<colour::Zone>)> {
+        self.server.lock().unwrap().as_ref()?.shared.latest(after)
+    }
+
+    fn status(&self) -> Option<String> {
+        Some(self.server.lock().unwrap().as_ref()?.shared.status().to_string())
+    }
+}
+
+/// (certificate, key), PEM, for a bridge id.
+#[pyfunction]
+fn bridge_identity(bridge_id: &str) -> PyResult<(String, String)> {
+    bridge::identity(bridge_id).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+}
+
 #[pymodule]
 fn zmm_huesync(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("MODES", state::MODES.to_vec())?;
     m.add("INTENSITIES", state::INTENSITIES.to_vec())?;
-    m.add_class::<SyncBox>()
+    m.add_class::<SyncBox>()?;
+    m.add_class::<HueBridge>()?;
+    m.add_function(wrap_pyfunction!(bridge_identity, m)?)
 }

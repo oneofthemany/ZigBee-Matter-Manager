@@ -5,6 +5,7 @@
 
 import { escapeHtml } from './utils.js';
 import { mountStripTest } from './hue-stream-test.js';
+import { mountHueBridge } from './hue-bridge.js';
 
 const KINDS = {
     shelly: {
@@ -29,7 +30,7 @@ const KINDS = {
         label: 'Hue Sync', port: 443, api: '/api/huesync', switchable: true, pairs: true,
         noun: 'a sync box', verb: 'Pair',
         intro: 'The Philips Hue Play HDMI Sync Box over your own network: power, light sync, mode, intensity, '
-            + 'brightness and HDMI input. The box still needs its Hue bridge for the lights.',
+            + 'brightness and HDMI input. The box needs its Hue bridge for the lights, unless they are one Play gradient strip joined to ZMM.',
         fields: [],
         discoverNote: 'The box must be switched on and on the hub\'s network.',
     },
@@ -102,7 +103,7 @@ export function lanSectionHtml(kind) {
                 <button type="button" class="btn btn-sm btn-link d-none" id="${kind}_cancel">Cancel</button>
             </div>
             <div id="${kind}_msg" class="small mt-2" role="status"></div>
-        </div></div>${kind === 'huesync' ? '<div id="huesync_strip"></div>' : ''}</div>`;
+        </div></div>${kind === 'huesync' ? '<div id="huesync_bridge"></div><div id="huesync_strip"></div>' : ''}</div>`;
 }
 
 let editing = {};
@@ -194,8 +195,11 @@ async function loadSwitch(kind) {
 
 export function loadLanSection(kind) {
     if (KINDS[kind].switchable) loadSwitch(kind);
-    if (kind === 'huesync') mountStripTest(document.getElementById('huesync_strip'));
     else renderList(kind);
+    if (kind === 'huesync') {
+        mountHueBridge(document.getElementById('huesync_bridge'));
+        mountStripTest(document.getElementById('huesync_strip'));
+    }
     const on = (id, fn) => document.getElementById(`${kind}_${id}`)?.addEventListener('click', fn);
     on('cancel', () => resetForm(kind));
     on('save', async ev => {

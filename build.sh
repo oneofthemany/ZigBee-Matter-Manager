@@ -600,7 +600,7 @@ DOCKERFILE_TOP
 FROM ${PYTHON_IMAGE} AS rust-toolchain
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential pkg-config curl ca-certificates \
+        build-essential pkg-config libssl-dev curl ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
         | sh -s -- -y --default-toolchain stable --profile minimal \
@@ -644,13 +644,14 @@ DOCKERFILE_EQ_STAGE
         cat >> "$CLONE_DIR/Containerfile" << 'DOCKERFILE_HUESYNC_STAGE'
 
 # ── Stage: zmm_huesync wheel (Hue Sync controller) ──
+# Uses the image's own OpenSSL, so the wheel is for this image alone (--compatibility linux).
 FROM rust-toolchain AS wheel-huesync
 COPY zmm_huesync/ /src/zmm_huesync/
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/var/cache/cargo-target-huesync \
     export CARGO_TARGET_DIR=/var/cache/cargo-target-huesync \
  && cd /src/zmm_huesync \
- && maturin build --release --locked --out /wheels
+ && maturin build --release --locked --compatibility linux --out /wheels
 DOCKERFILE_HUESYNC_STAGE
     fi
 

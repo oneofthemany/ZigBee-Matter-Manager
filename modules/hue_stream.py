@@ -41,9 +41,9 @@ def pack_xy(x: float, y: float) -> bytes:
     return bytes((a & 0xFF, (a >> 8) | ((b & 0x0F) << 4), b >> 4))
 
 
-def frame(counter: int, zones: List[tuple]) -> bytes:
-    """zones: (address, brightness 0-1, x, y)."""
-    out = struct.pack("<IH", counter & 0xFFFFFFFF, SMOOTHING)
+def frame(counter: int, zones: List[tuple], smoothing: int = SMOOTHING) -> bytes:
+    """zones: (address, brightness 0-1, x, y). smoothing: the fade, 65536 for 2.56 s."""
+    out = struct.pack("<IH", counter & 0xFFFFFFFF, smoothing)
     for address, level, x, y in zones:
         bright = min(0x7FF, max(1, int(level * 0x7FF)))
         out += struct.pack("<HH", address, bright << 5) + pack_xy(x, y)
@@ -243,6 +243,11 @@ class StripRadio:
         if "on_off" not in on:
             raise RuntimeError("The strip didn't say how it is set now, so it couldn't be put back")
         return {**on, **level, **colour}
+
+    async def check(self) -> None:
+        """Raises when the strip doesn't answer."""
+        if not (await self.ep.on_off.read_attributes(["on_off"]))[0]:
+            raise RuntimeError("no answer")
 
     async def zones(self) -> List[int]:
         """Addresses no device has, given to the zones in order; then a clean start."""

@@ -3,8 +3,9 @@
 The Philips Hue Play HDMI Sync Box on your own network: power, light sync, mode,
 intensity, brightness and HDMI input, with no cloud and no account.
 
-It replaces a Home Assistant integration, not the Hue bridge. **The box sends its
-light effects through the bridge it was set up with, so the bridge has to stay.**
+The box sends its light effects through the Hue bridge it was set up with. **The bridge
+has to stay, unless the lights are one Play gradient strip: then
+[ZMM can take its place](#without-the-hue-bridge).**
 
 | Path | Role |
 |---|---|
@@ -12,6 +13,9 @@ light effects through the bridge it was set up with, so the bridge has to stay.*
 | `modules/huesync.py` | the box as a ZMM device; switching Hue Sync on and off |
 | `modules/lan_devices.py`, `routes/lan_device_routes.py` | shared with [Shelly and ESPHome](wifi-devices.md) |
 | `static/js/lan-devices-settings.js`, `static/js/modal/lan-device-modal.js` | setup, the box's window |
+| `modules/hue_bridge.py`, `zmm_huesync/src/bridge.rs`, `static/js/hue-bridge.js` | ZMM [in the bridge's place](#without-the-hue-bridge) |
+| `config/secrets.yaml` → `hue_bridge` | that bridge's keys and certificate, and the key for going back |
+| `data/hue_bridge.json` | which box and strip it serves |
 | `modules/hue_stream.py`, `static/js/hue-stream-test.js` | the [strip speed test](#strip-speed-test) |
 | `data/huesync_devices.json` | on or off, and the boxes |
 | `config/secrets.yaml` → `huesync` | each box's access key (0600) |
@@ -82,15 +86,68 @@ python3 tests/wifi_devices/run_all.py    # the box tests need the wheel installe
 
 The tests run against a stand-in box with its own certificates, never a real one.
 
+## Without the Hue bridge
+
+The box can use ZMM instead of a Hue bridge, for **one Hue Play gradient strip joined to
+ZMM** ([how to move it](#moving-the-strip-to-zmm)). The Hue app, Hue scenes and other
+lights are not covered.
+
+### Moving the box to ZMM
+
+1. The box must reach the hub on **TCP 443** and **UDP 2100**; it can't use other ports. If the
+   hub has a firewall, let the box in, with the box's address in place of `192.168.1.60`:
+   - firewalld:
+     ```
+     sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=192.168.1.60 port port=443 protocol=tcp accept'
+     sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=192.168.1.60 port port=2100 protocol=udp accept'
+     sudo firewall-cmd --reload
+     ```
+   - ufw: `sudo ufw allow from 192.168.1.60 to any port 443 proto tcp` and
+     `sudo ufw allow from 192.168.1.60 to any port 2100 proto udp`
+
+   Give the box a fixed address in the router, or the rule stops matching.
+2. With the Hue bridge plugged in, open **Settings → APIs → Hue Sync** and press **Save the way
+   back**, then the round button on the bridge. ZMM asks the bridge for a key of its own and
+   signs in with it. The box won't be moved without it.
+3. Press **Move the box to ZMM**. A box that doesn't accept ZMM within a minute is put back on
+   the Hue bridge, and the page says why.
+4. Switch **Light sync** on.
+
+**Move the box back to the Hue bridge** undoes it. The strip must then go back to the bridge
+too.
+
+### How it works
+
+While the box is on ZMM, ZMM announces a Hue bridge on the network, with an id made from the
+hub's network card. It answers only the box's address, and only what the box asks for: who it
+is, its one TV area of seven zones, and starting or stopping it. The colours arrive over DTLS
+with a shared key; a stream without that key is refused. The box is reported to use the older
+CBC-SHA encryption, so it is allowed here.
+
+ZMM keeps only the newest colours and sends them to the strip at most 15 times a second, each
+fading until the next is due. Colours that arrive in between are skipped, never queued. A strip
+that stops answering is set up again when it is back; its zones are also resent every minute,
+because a strip that lost power forgets them without saying so. When sync stops, the strip gets
+its colour, brightness and on/off back.
+
+After a restart ZMM opens the bridge again by itself. A hub whose ports 443 or 2100 are used by
+something else can't do this; the page says which.
+
+### If something is wrong
+
+The page shows how many colours arrived, were sent and were skipped, how long other devices take
+to answer while syncing and not, and **What the box asked ZMM**: the requests it made, without
+keys. Nothing there means the box never reached the hub: check the firewall.
+
 ## Strip speed test
 
 Finds out how fast this hub's Zigbee radio can stream colours to a Hue Play gradient
-strip (LCX001 to LCX003), which decides whether ZMM could ever take the bridge's place.
+strip (LCX001 to LCX003), which shows whether ZMM can [take the bridge's place](#without-the-hue-bridge).
 It appears on the Hue Sync page once such a strip has joined ZMM, and does nothing
 until an admin starts it.
 
-**While the strip is on ZMM it does not follow the TV:** the box still sends its
-colours to the bridge.
+**The strip follows the TV again once the box is moved to ZMM too**; until then the box
+still sends its colours to the bridge.
 
 ### Moving the strip to ZMM
 
@@ -129,5 +186,5 @@ strip showed it: watch it for smoothness.
 
 ## Not included
 
-Choosing the entertainment area or the box's bridge, firmware updates, and its
+Choosing among entertainment areas, firmware updates, and its
 Wi-Fi, Bluetooth and remote-control settings: use the Hue app.

@@ -68,6 +68,13 @@ pub fn model(device: &Value) -> Value {
     }
 }
 
+/// Which bridge the box uses. `/hue` holds nothing secret in these fields.
+pub fn bridge(hue: &Value) -> Value {
+    let areas: Vec<Value> = hue["groups"].as_object().map(|g| g.iter().map(|(id, a)| json!({ "id": id, "name": a["name"] })).collect()).unwrap_or_default();
+    json!({ "id": hue["bridgeUniqueId"], "ip": hue["bridgeIpAddress"], "state": hue["connectionState"],
+            "area": hue["groupId"], "areas": areas })
+}
+
 /// Who else holds the lights, from the box's own list of areas.
 pub fn streaming_elsewhere(all: &Value) -> Option<String> {
     let area = all["hue"]["groups"].as_object()?.values().find(|g| g["active"].as_bool() == Some(true))?;
