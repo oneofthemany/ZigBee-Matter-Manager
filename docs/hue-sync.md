@@ -16,6 +16,8 @@ has to stay, unless the lights are one Play gradient strip: then
 | `modules/hue_bridge.py`, `zmm_huesync/src/bridge.rs`, `static/js/hue-bridge.js` | ZMM [in the bridge's place](#without-the-hue-bridge) |
 | `config/secrets.yaml` → `hue_bridge` | that bridge's keys and certificate, and the key for going back |
 | `data/hue_bridge.json` | which box and strip it serves |
+| `modules/hue_presets.py`, `static/js/hue-presets.js` | the strip's [colour presets](#colour-presets) |
+| `data/hue_presets.json` | the preset that is playing, and how the strip was before it |
 | `modules/hue_stream.py`, `static/js/hue-stream-test.js` | the [strip speed test](#strip-speed-test) |
 | `data/huesync_devices.json` | on or off, and the boxes |
 | `config/secrets.yaml` → `huesync` | each box's access key (0600) |
@@ -113,8 +115,10 @@ lights are not covered.
    the Hue bridge, and the page says why.
 4. Switch **Light sync** on.
 
-**Move the box back to the Hue bridge** undoes it. The strip must then go back to the bridge
-too.
+**Move the box back to the Hue bridge** moves only the box, as does ZMM when it puts the box back
+after a failed move. The strip can follow the TV only when both are on the same side, so for TV
+lighting through the Hue bridge the strip has to [move back](#moving-it-back) too. Keep the bridge
+until you are happy with ZMM.
 
 ### How it works
 
@@ -138,6 +142,30 @@ something else can't do this; the page says which.
 The page shows how many colours arrived, were sent and were skipped, how long other devices take
 to answer while syncing and not, and **What the box asked ZMM**: the requests it made, without
 keys. Nothing there means the box never reached the hub: check the firewall.
+
+## Colour presets
+
+A Hue Play gradient strip joined to ZMM (LCX001 to LCX003) has **Colour presets** on its
+**Control** tab: Rainbow, Halloween, New Year, Sparkle, Christmas, Fire, Ocean, Sunset and Party.
+Anyone who may control the strip can use them; no sync box is needed.
+
+- **Motion** on: the colours travel round the strip, once in 60, 20 or 7 seconds (slow, medium,
+  fast), and some presets shimmer. Off: the same colours, still.
+- **Brightness** is the strip's ordinary slider.
+- **Stop** puts the strip back as it was before the preset.
+
+A preset plays until it is stopped, the strip is switched off, or an ordinary command sets its
+colour or white, from ZMM, a group, an automation or MQTT. It comes back when ZMM restarts, unless
+the strip was switched off meanwhile. **TV sync goes first:** the preset waits and comes back when
+sync ends. It can't start during TV sync or the speed test.
+
+A moving preset sends five messages a second for as long as it plays, each fading until the next is
+due. The card shows how long other Zigbee devices took to answer before and while it plays. A
+still one is a single message that the strip keeps by itself, repeated each minute because a strip
+that lost power forgets it. No preset flashes faster than once in four seconds.
+
+The gradient message follows
+[bifrost's description](https://github.com/chrivers/bifrost/blob/master/doc/hue-zigbee-format.md).
 
 ## Strip speed test
 

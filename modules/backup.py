@@ -104,6 +104,7 @@ BACKUP_MANIFEST = [
     "data/esphome_devices.json",
     "data/huesync_devices.json",
     "data/hue_bridge.json",
+    "data/hue_presets.json",
 
     "data/backup_schedule.json",
 ]

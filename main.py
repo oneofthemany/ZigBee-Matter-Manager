@@ -1053,6 +1053,12 @@ async def lifespan(app: FastAPI):
             lan_hubs.append(hub)
         app.state.lan_hubs = lan_hubs
 
+        # Before the bridge, whose TV sync makes a playing preset wait.
+        from modules.hue_presets import HuePresets, set_hue_presets
+        hue_presets = HuePresets(get_zigbee_service)
+        set_hue_presets(hue_presets)
+        await hue_presets.open()
+
         # In the Hue bridge's place for the TV strip. See docs/hue-sync.md.
         from modules.hue_bridge import HueBridge, set_hue_bridge
         hue_bridge = HueBridge(get_zigbee_service)
@@ -1272,6 +1278,8 @@ async def lifespan(app: FastAPI):
     # Before the radio stops: it puts the strip back.
     if get_hue_bridge() is not None:
         await get_hue_bridge().close()
+    if get_hue_presets() is not None:
+        await get_hue_presets().close()
 
     # 2. services
     if zigbee_service.multipan and zigbee_service.multipan.is_running:
@@ -1518,6 +1526,9 @@ register_hue_stream_routes(app, get_zigbee_service)
 from routes.hue_bridge_routes import register_hue_bridge_routes
 from modules.hue_bridge import get_hue_bridge
 register_hue_bridge_routes(app, get_hue_bridge)
+from routes.hue_preset_routes import register_hue_preset_routes
+from modules.hue_presets import get_hue_presets
+register_hue_preset_routes(app, get_hue_presets)
 register_lan_device_routes(app, "huesync", get_huesync_hub, switchable=True)
 from routes.esp_serial_routes import register_esp_serial_routes
 from modules.esp_serial import EspSerialManager, get_esp_serial_manager, set_esp_serial_manager

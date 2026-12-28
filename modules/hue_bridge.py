@@ -20,7 +20,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from modules import hue_stream, secrets_file
+from modules import hue_presets, hue_stream, secrets_file
 from modules.discovery import _primary_ipv4
 from modules.huesync import NOT_BUILT, get_huesync_hub, zmm_huesync
 
@@ -112,8 +112,9 @@ def resources(bridge_id: str, name: str, strip: Dict[str, str]) -> Dict[str, Any
 class Sender:
     """The newest colours to the strip while the box streams, and the strip put back after."""
 
-    def __init__(self, bridge, radio: Callable[[], Any], ping: Callable[[], Any], clock=time.monotonic, scale: float = 1.0):
-        self.bridge, self._radio, self._ping, self.clock, self.scale = bridge, radio, ping, clock, scale
+    def __init__(self, bridge, radio: Callable[[], Any], ping: Callable[[], Any], clock=time.monotonic, scale: float = 1.0,
+                 turn: Callable[[], Any] = lambda: hue_presets.tv_turn("")):
+        self.bridge, self._radio, self._ping, self.clock, self.scale, self._turn = bridge, radio, ping, clock, scale, turn
         self.streaming = asyncio.Event()
         self.sent = self.failed = self.skipped = 0
         self.problem: Optional[str] = None
@@ -167,21 +168,23 @@ class Sender:
                 await self._sleep(REST_S)
 
     async def _stream(self) -> None:
-        radio = self._radio()
-        before = await radio.capture()
-        try:
-            while self.streaming.is_set():
-                try:
-                    addresses = await radio.zones()
-                    self.problem = None
-                    await self._colours(radio, addresses)
-                except Exception as e:
-                    # The strip may be back at any time, so keep trying while the box streams.
-                    self.problem = f"The strip isn't answering: {e or type(e).__name__}"
-                    await self._sleep(REST_S)
-        finally:
-            self._counter += 1
-            await asyncio.shield(radio.restore(before, hue_stream.stop(self._counter)))
+        async with self._turn() as turn:
+            radio = self._radio()
+            before = turn.before or await radio.capture()
+            try:
+                while self.streaming.is_set():
+                    try:
+                        addresses = await radio.zones()
+                        self.problem = None
+                        await self._colours(radio, addresses)
+                    except Exception as e:
+                        # The strip may be back at any time, so keep trying while the box streams.
+                        self.problem = f"The strip isn't answering: {e or type(e).__name__}"
+                        await self._sleep(REST_S)
+            finally:
+                self._counter += 1
+                end = hue_stream.stop(self._counter)
+                await asyncio.shield(radio.send(hue_stream.CMD_STOP, end, ack=True) if turn.returns() else radio.restore(before, end))
 
     async def _colours(self, radio, addresses: List[int]) -> None:
         """Until the stream ends; raises when the strip stops taking them."""
@@ -383,7 +386,8 @@ class HueBridge:
         self.ports = await asyncio.to_thread(bridge.start, lambda e: loop.call_soon_threadsafe(self._on_event, json.loads(e)))
         self.bridge = bridge
         self.sender = Sender(bridge, lambda: hue_stream.StripRadio(self._service(), self.cfg["strip"]),
-                             lambda: hue_stream.ordinary_ping(self._service(), self.cfg["strip"]))
+                             lambda: hue_stream.ordinary_ping(self._service(), self.cfg["strip"]),
+                              turn=lambda: hue_presets.tv_turn(self.cfg["strip"]))
         self.error = None
         if self._announce:
             await self._advertise(ip)

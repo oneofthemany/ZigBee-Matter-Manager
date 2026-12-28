@@ -18,7 +18,8 @@ function summary(s) {
     if (s.moving) return `Moving the box to ${s.moving === 'zmm' ? 'ZMM' : 'the Hue bridge'}. This can take up to a minute…`;
     if (!s.box) return s.box_error || 'The sync box isn\'t answering.';
     if (s.box.uses === 'zmm') return s.stream?.streaming ? 'The box uses ZMM, and the strip is following the TV.' : 'The box uses ZMM. Light sync is off.';
-    return s.box.uses === 'hue' ? 'The box uses the Hue bridge.' : 'The box has no bridge.';
+    if (s.box.uses !== 'hue') return 'The box has no bridge.';
+    return s.strips?.length ? 'The box uses the Hue bridge but the strip is on ZMM, so the strip can\'t follow the TV yet.' : 'The box uses the Hue bridge.';
 }
 
 function numbers(s) {
@@ -52,6 +53,8 @@ export function bridgeHtml(s) {
                 : `<button type="button" class="btn btn-sm btn-${s.way_back ? 'outline-secondary' : 'primary'}" id="hueBridgeSave" ${busy}>${s.way_back ? 'Save it again' : 'Save the way back'}</button>
                    <button type="button" class="btn btn-sm btn-primary" id="hueBridgeMove" ${busy || (s.way_back ? '' : 'disabled')}>Move the box to ZMM</button>`}
         </div>
+        ${zmm ? `<div class="small text-muted mt-2">This moves only the box. For TV lighting through the Hue bridge, the strip has to be
+            removed from ZMM and added to the Hue bridge again too.</div>` : ''}
         <div id="hueBridgeNote" class="small mt-2" role="status"></div>
         ${numbers(s)}
     </div></div>`;

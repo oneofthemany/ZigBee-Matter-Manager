@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger("hue_stream")
 
 CLUSTER, MANUFACTURER = 0xFC01, 0x100B
+LIGHT_CLUSTER = 0xFC03                 # all of a Hue light at once, gradients included
 CMD_FRAME, CMD_STOP, CMD_ZONES = 1, 3, 7
 SMOOTHING = 0x0400
 MAX_X, MAX_Y = 0.7347, 0.8264          # the 12-bit colour scale's ends
@@ -56,6 +57,14 @@ def zone_map(addresses: List[int]) -> bytes:
 
 def stop(counter: int) -> bytes:
     return struct.pack("<BBI", 0, 1, counter & 0xFFFFFFFF)
+
+
+def gradient(colours: List[tuple], level: float) -> bytes:
+    """A layout the strip keeps by itself: on, brightness, a short fade, up to nine (x, y) along it."""
+    packed = b"".join(pack_xy(x, y) for x, y in colours)
+    return (struct.pack("<HBBH", 0x0153, 1, min(254, max(1, round(level * 254))), 4)
+            + bytes((4 + len(packed), len(colours) << 4, 0, 0, 0)) + packed
+            + bytes((len(colours) << 3, 0)))        # how many of the colours fit the strip, in eighths; from its start
 
 
 def zcl(tsn: int, command: int, payload: bytes) -> bytes:
@@ -230,10 +239,10 @@ class StripRadio:
             raise ValueError("The strip doesn't offer Hue's fast colour messages")
         self.count = ZONES[strip_model(self.dev)]
 
-    async def send(self, command: int, payload: bytes, ack: bool = False) -> None:
+    async def send(self, command: int, payload: bytes, ack: bool = False, cluster: int = CLUSTER) -> None:
         from zigpy.types import PacketPriority
         tsn = self.dev.get_sequence()
-        await self.app.request(self.dev, self.ep.profile_id, CLUSTER, self.ep.endpoint_id, self.ep.endpoint_id, tsn,
+        await self.app.request(self.dev, self.ep.profile_id, cluster, self.ep.endpoint_id, self.ep.endpoint_id, tsn,
                                zcl(tsn, command, payload), ask_for_ack=ack, priority=PacketPriority.LOW)
 
     async def capture(self) -> Dict[str, Any]:
@@ -243,6 +252,16 @@ class StripRadio:
         if "on_off" not in on:
             raise RuntimeError("The strip didn't say how it is set now, so it couldn't be put back")
         return {**on, **level, **colour}
+
+    async def gradient(self, colours: List[tuple], level: float) -> None:
+        await self.send(0, gradient(colours, level), ack=True, cluster=LIGHT_CLUSTER)
+
+    async def is_on(self) -> bool:
+        """Raises when the strip doesn't answer."""
+        ok, _ = await self.ep.on_off.read_attributes(["on_off"])
+        if "on_off" not in ok:
+            raise RuntimeError("no answer")
+        return bool(ok["on_off"])
 
     async def check(self) -> None:
         """Raises when the strip doesn't answer."""

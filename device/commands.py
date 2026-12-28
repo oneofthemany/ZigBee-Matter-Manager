@@ -8,6 +8,7 @@ import time
 from typing import Dict, Any, List, Optional
 from modules.error_handler import with_retries
 from modules.packet_stats import packet_stats
+from modules.hue_presets import before_command
 
 logger = logging.getLogger("device.commands")
 
@@ -168,6 +169,10 @@ class DeviceCommandExecutorMixin:
             if value is not None and isinstance(value, str):
                 if value.replace('.', '').replace('-', '').isdigit():
                     value = float(value) if '.' in value else int(value)
+
+            if await before_command(self.ieee, command, value):
+                self.update_state({"brightness": int(value)}, endpoint_id=endpoint_id)
+                return True
 
             def get_handler(cid):
                 if endpoint_id:
