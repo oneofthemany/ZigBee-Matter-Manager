@@ -45,7 +45,7 @@ async function press(dataset) {
 const type = (dataset, value, event = 'input') => on[event].forEach(fn => fn({ target: { dataset, value, closest: s => (s === '[data-strip-music]' ? card : null) } }));
 
 const { withMusicTab } = await load('hue-music.js');
-const { desk } = await load('hue-dj.js');
+const { beatsLeft, desk, outcome, waiting } = await load('hue-dj.js');
 
 console.log('  the sub-tabs');
 check('another light is left as it is', withMusicTab({ ieee: 'x', model: 'LCT015' }, 'LIGHT') === 'LIGHT');
@@ -105,6 +105,21 @@ check('what waits is marked, what plays is pressed', /class="cued" data-dj-cue="
 check('Hold is for Autopilot', /data-dj-flip="hold"[^>]*disabled/.test(page) && !/data-dj-flip="hold"[^>]*disabled/.test(desk({ ...status(), dj: { ...dj, mode: 'auto' } })));
 check('blackout shows as on', /data-dj-flip="blackout" aria-pressed="true"/.test(page));
 check('no beat: nothing to count or build', /data-dj-one disabled/.test(desk({ ...status(), bpm: null, dj })) && desk({ ...status(), bpm: null, dj }).includes('No beat yet'));
+check('what waits is named, to start now or cancel', page.includes('Next up: chase') && page.includes('data-dj-do="go"') && page.includes('data-dj-do="cancel"'));
+check('nothing waiting: no countdown to press', !desk({ ...status(), dj: { ...dj, cued: {} } }).includes('data-dj-do="go"'));
+check('two cues together', waiting({ ...status(), dj: { ...dj, cued: { pattern: 'chase', preset: 'party' } } }) === 'chase and Party');
+check('beats left', [0.1, 1, 2.9, 3.5, -0.5, 8].map(beatsLeft).join() === '4,3,2,1,1,4');
+
+console.log('  what came of a press');
+const idle = { ...status(), bar: 9.2, dj: { ...dj, cued: {} } }, cued = { ...idle, dj };
+check('cued', outcome({ cue: { pattern: 'chase' } }, cued, idle) === 'chase is lined up');
+check('taken back', outcome({ cue: { pattern: 'chase' } }, idle, cued) === 'chase cancelled');
+check('started already', outcome({ cue: { pattern: 'chase' } }, idle, idle) === 'chase started');
+check('start now', outcome({ go: true }, idle, cued) === 'chase started');
+check('taps used', outcome({ tap: true, taps: [0] }, { ...idle, tapped: 'used', bpm: 104 }, idle) === 'The lights now follow your taps: 104 BPM');
+check('taps matched', outcome({ tap: true, taps: [0] }, { ...idle, tapped: 'matched' }, idle).startsWith('Your taps match'));
+const all = [{ next: true }, { cancel: true }, { one: true }, { mode: 'cue' }, { mode: 'auto' }, { hold: true }, { hold: false }, { blackout: true }, { blackout: false }, { build: true }, { build: false }, { flash: null }, { flash: 0.5 }, { brightness: 40 }].map(d => outcome(d, idle, idle));
+check('every other press has its own answer', all.every(Boolean) && new Set(all).size === all.length, all);
 check('nothing playing: it says so', desk({ ...status(), doing: 'waiting' }).includes('Waiting for music'));
 
 console.log(fails.length ? `\n${fails.length} FAILED` : '\nALL PASSED');

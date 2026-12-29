@@ -81,6 +81,15 @@ def rgb_xy(r: float, g: float, b: float) -> tuple:
     return (x / t, y / t) if t else (0.3127, 0.329)
 
 
+def xy_rgb(x: float, y: float) -> tuple:
+    """The colour as a screen shows it, at full brightness."""
+    a, b = x / max(y, 1e-6), (1 - x - y) / max(y, 1e-6)
+    rgb = (max(0.0, 3.2406 * a - 1.5372 - 0.4986 * b), max(0.0, -0.9689 * a + 1.8758 + 0.0415 * b),
+           max(0.0, 0.0557 * a - 0.2040 + 1.0570 * b))
+    top = max(rgb) or 1.0
+    return tuple(12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in (v / top for v in rgb))
+
+
 def moving_colours(t: float, addresses: List[int]) -> List[tuple]:
     """A rainbow going round the TV once in four seconds: a stutter is easy to see."""
     n = len(addresses)

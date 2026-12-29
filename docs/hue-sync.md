@@ -243,17 +243,25 @@ the whole house, 50 of each at most, and are in the backup.
 **DJ mode** on the Music tab opens a full-screen desk while the zone plays. It changes nothing that
 is saved: **Leave** goes back to the strip's own show.
 
+The top of the page stays in view. It shows the strip as ZMM last lit it, about four times a second;
+**Next up**, with what is waiting and the beats left; and a line saying what your last press did, or
+why it was refused. Every control lights up when pressed, and shows a small ring until the hub has
+answered.
+
 - **Autopilot**, which it opens in, runs the show from the music: patterns in turn, pace as in Auto,
   and new colours every 16 bars, from your own sets and Party, Rainbow, Sunset, Ocean and Fire. A pad
-  you press takes over for one turn, or for as long as **Hold** is on.
-- **Cue** changes nothing until you press a pad.
+  you press takes over for at least four bars, or for as long as **Hold** is on.
+- **Manual** changes nothing until you press a pad.
 - **Pads** for every pattern, colour set and show. A pressed one is outlined, waits, and starts on
-  the first beat of the next bar. Press it again to take it back. With no beat known it starts at
-  once. **Next pattern** cues the one after.
+  the first beat of the next bar, or at once with **Start now**. Press it again, or **Cancel**, to
+  take it back. With no beat known it starts at once. A cued change flashes for its first bar, even
+  while the strip glides, so you can see it start. **Next pattern** cues the one after.
 - **1 2 3 4** count the bar. ZMM works out where it starts from the kick, the snare and the bass.
   When it is wrong, press **This is 1** on the first beat; it holds for that track.
-- **Tap tempo**: four taps or more. Near the tempo ZMM found, or its half or double, they choose
-  between those; for music without a beat they set one.
+- **Tap tempo**: four taps or more. Each one fills a dot, shows the tempo so far and blinks the strip
+  (at most three times a second). Near the tempo ZMM found, or its half or double, they choose between
+  those; otherwise the lights follow your taps until the track ends. The page says which. Uneven taps
+  are refused.
 - **Build-up**: from the next bar, four bars that flash faster and climb from 35% to full
   brightness.
 - **Blackout**, **Flashes** and **Brightness** act at once. The Flashes fader goes from gliding to a
@@ -278,7 +286,9 @@ break without drums. Each track is measured afresh. When nothing is struck on ev
 music is felt at half that tempo and is counted so, down to 30; **Half** and **Double** overrule it.
 
 The start of the bar is where kicks fall, snares don't, and the bass changes. In rock drumming the
-first and third beats can be alike, and then it can be half a bar out.
+first and third beats can be alike, and then it can be half a bar out. It settles in the first 16
+beats and then moves only when another beat has clearly been the better start for four bars, so a cue
+has a steady bar to land on.
 
 ZMM listens to sound already sent to the speakers but not yet heard, so a beat is usually known
 before it is due and the colours leave early enough to land on it. The strip has seven zones and

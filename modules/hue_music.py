@@ -56,6 +56,7 @@ LISTEN_S = 0.25
 LOUD_S, LOUD_OVER_S, LOUD_KEPT_S = 0.1, 1.5, 90.0      # loudness: measured every, judged over, compared with
 QUIET = 0.02                               # never full below this, however quiet the rest
 TAPS = 4
+TAP_UNEVEN = 0.15                          # of a beat
 TAP_NEAR = 0.06                            # a tapped tempo this near the found one means that one
 
 
@@ -240,12 +241,15 @@ class Listening:
             raise ValueError("No beat has been found yet")
         tracker.one, tracker.told = round(beat.at * tracker.times) / tracker.times, True
 
-    def tap(self, taps: List[float]) -> None:
-        """taps: seconds, the last one now. The tempo until the track ends, its first tap the start of a bar."""
+    def tap(self, taps: List[float]) -> str:
+        """taps: seconds, the last one now. "matched" when they only confirm the beat found; otherwise "used":
+        the tempo until the track ends, its first tap the start of a bar."""
         if len(taps) < TAPS or not all(map(math.isfinite, taps)) or any(b <= a for a, b in zip(taps, taps[1:])):
             raise ValueError(f"Tap at least {TAPS} times")
         gap, first = np.polyfit(np.arange(len(taps)), np.array(taps) - taps[-1], 1)
-        bpm = 60 / gap
+        bpm = 60 / max(gap, 1e-3)
+        if np.abs(np.array(taps) - taps[-1] - first - gap * np.arange(len(taps))).max() > TAP_UNEVEN * gap:
+            raise ValueError("Those taps were uneven. Keep tapping steadily")
         if not SLOWEST_BPM <= bpm <= FASTEST_BPM:
             raise ValueError("That is too slow or too fast to follow")
         tracker, sample = self._track()
@@ -255,9 +259,10 @@ class Listening:
         for times in (1.0, 0.5, 2.0) if found else ():
             if abs(bpm / (found.bpm * times) - 1) < TAP_NEAR:
                 tracker.times, tracker.corrected = times, True      # the found beat keeps better time than a finger
-                return
+                return "matched"
         tracker.tapped = ((sample - tracker.start) / self.sound.rate + float(first), float(gap))
         tracker.times, tracker.one, tracker.told, tracker.corrected = 1.0, 0.0, True, True
+        return "used"
 
     def correct(self, times: float) -> None:
         """Count this track's beat at half or double."""
@@ -286,6 +291,7 @@ class Follower:
         self.hub, self.ieee, self.session, self.before = hub, ieee, session, before
         self.brightness: Optional[float] = None
         self.sent = self.failed = 0
+        self.lit: List[tuple] = []                      # what each zone was last sent: brightness, x, y
         self.problem: Optional[str] = None
         self.times: deque = deque(maxlen=200)
         self.pings: deque = deque(maxlen=200)
@@ -405,6 +411,7 @@ class Follower:
                         await radio.send(hue_stream.CMD_FRAME, hue_stream.frame(self._counter, zones, FADE))
                     self.times.append((clock() - began) * 1000)
                     self.sent, row, last, shown = self.sent + 1, 0, zones, start
+                    self.lit = lit
                 except Exception:
                     self.failed, row = self.failed + 1, row + 1
                     if row >= FAILS_BEFORE_REST:
@@ -581,13 +588,18 @@ class HueMusic:
                **{k: {**light_shows.DEFAULT, **(cfg or {})}.get(k) for k in ("zone", "look", "offset_ms", *light_shows.FIELDS)}}
         out["show"] = next((s["id"] for s in out["shows"] if cfg and all(s[k] == out[k] for k in light_shows.FIELDS)), None)
         if doing == "following" and f.on_desk():
-            bar = self._listening.bar() if self._listening else None
-            out.update(bpm=bar and round(bar[1]), bar=bar and bar[0], stride=f.desk.stride, finds_beat=EqChain is not None)
-            if f.desk.mode:
-                out["dj"] = {**f.desk.status(), "brightness": round((f.brightness or 1) * 100)}
+            out.update(self._live(f), finds_beat=EqChain is not None)
         if f:
             out.update(problem=f.problem, sent=f.sent, failed=f.failed, send=hue_stream.spread(list(f.times)),
                        others=hue_stream.spread(list(f.pings)))
+        return out
+
+    def _live(self, f: Follower) -> Dict[str, Any]:
+        bar = self._listening.bar() if self._listening else None
+        out = {"bpm": bar and round(bar[1]), "bar": bar and bar[0], "stride": f.desk.stride, "dj": None}
+        if f.desk.mode:
+            out["dj"] = {**f.desk.status(), "brightness": round((f.brightness or 1) * 100)}
+            out["lit"] = [[round(level, 2), "#" + "".join(f"{round(255 * c):02x}" for c in hue_stream.xy_rgb(x, y))] for level, x, y in f.lit]
         return out
 
     async def set(self, ieee: str, zone: str, preset: str, offset_ms: int, look: str = LOOKS[0], show: Optional[Dict[str, Any]] = None) -> None:
@@ -615,11 +627,13 @@ class HueMusic:
         playing = [c.get("preset") for c in self.cfg.values()] + [f.desk.preset for f in self.followers.values()]
         self.library.delete_set(key, playing + [p.cfg["preset"] for p in (presets.players.values() if presets else ())])
 
-    def dj(self, ieee: str, do: Dict[str, Any]) -> None:
-        """One or more of the DJ page's controls (docs/hue-sync.md, "DJ mode")."""
+    def dj(self, ieee: str, do: Dict[str, Any]) -> Dict[str, Any]:
+        """One or more of the DJ page's controls (docs/hue-sync.md, "DJ mode"). What came of taps, if any were sent."""
         f = self.followers.get(ieee)
         if do.get("leave"):
-            return f.desk.leave() if f else None
+            if f:
+                f.desk.leave()
+            return {}
         if f is None or f.tv or f.over():
             raise ValueError("Play something in the strip's zone first")
         desk = f.desk
@@ -630,6 +644,12 @@ class HueMusic:
             desk.mode = do["mode"]
         if desk.mode is None:
             raise ValueError("DJ mode isn't open")
+        if do.get("cancel"):
+            desk.cued = {}
+        if do.get("go"):
+            desk.go()
+        if do.get("tap"):
+            desk.blink()
         for what, value in (do.get("cue") or {}).items():
             if what == "show":
                 value = {"id": value, **self.library.show(value)}
@@ -655,12 +675,23 @@ class HueMusic:
             if do.get("one"):
                 self._listening.this_is_one()
             else:
-                self._listening.tap([float(t) for t in do["taps"]])
+                return {"tapped": self._listening.tap([float(t) for t in do["taps"]])}
+        return {}
 
     def dj_seen(self, ieee: str) -> Dict[str, Any]:
-        if ieee in self.followers:
-            self.followers[ieee].desk.seen = time.monotonic()
+        self._seen(ieee)
         return self.status(ieee)
+
+    def dj_live(self, ieee: str) -> Dict[str, Any]:
+        """The part of status() that changes as the music plays: asked for several times a second."""
+        f = self._seen(ieee)
+        return self._live(f) if f and not f.tv and f.on_desk() else {"bpm": None, "bar": None, "dj": None}
+
+    def _seen(self, ieee: str) -> Optional[Follower]:
+        f = self.followers.get(ieee)
+        if f:
+            f.desk.seen = time.monotonic()
+        return f
 
     async def forget(self, ieee: str) -> None:
         """The strip follows nothing, and is as it was. During TV sync, that is done when the TV ends."""

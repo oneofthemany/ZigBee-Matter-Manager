@@ -184,13 +184,38 @@ def _dj(c: Checker) -> None:
     s.desk.cue("pattern", "sweep")
     s.run(4)
     c.check("a cue takes over", s.desk.pattern == "sweep")
-    c.check("for one turn", s.run(4).desk.pattern == "swap", s.desk.pattern)
+    c.check("for four bars, however short a turn is", s.run(8).desk.pattern == "sweep" and s.run(8).desk.pattern in ("swap", "burst"), s.desk.pattern)
     s.desk.cue("pattern", "sweep")
     s.run(4)
     s.desk.hold = True
     c.check("or as long as it is held", s.run(40).desk.pattern == "sweep")
     s.desk.hold = False
     c.check("until released", s.run(5).desk.pattern != "sweep")
+
+    s = Stage(120, beats=0, patterns=["swap"], pace="1").run(6)
+    s.desk.mode = "cue"
+    s.desk.cue("pattern", "chase")
+    s.desk.go()
+    c.check("Start now doesn't wait for the bar", s.run(0.2).desk.pattern == "chase" and not s.desk.cued)
+    s.desk.go()
+    s.run(0.2)
+    s.desk.cue("pattern", "swap")
+    c.check("and holds for nothing cued later", s.run(0.5).desk.pattern == "chase" and s.desk.cued)
+    for show in ({"pace": "glide"}, {"pace": "auto"}):
+        s = Stage(80, beats=0, patterns=["swap"], **show).run(8.5)
+        quiet = s.flashes(4)
+        s.desk.mode = "cue"
+        s.desk.cue("pattern", "chase")
+        s.run(12)
+        ups = [b[0] for a, b in zip(s.seen, s.seen[1:]) if b[0] > 8.6 and any(y - x > 0.3 for x, y in zip(a[4], b[4]))]
+        c.check(f"{show['pace']}: a gliding strip shows a cue in flashes, for one bar", not quiet and len({int(u) for u in ups}) >= 3 and 12 <= min(ups) and max(ups) < 16.2, ups)
+    s = Stage(80, pace="glide").run(12)
+    before = max(s.seen[-1][4])
+    s.desk.blink()
+    s.run(0.2)
+    c.check("the strip answers a tap", max(max(x[4]) for x in s.seen[-3:]) > before + 0.15)
+    s.run(1)
+    c.check("and settles", max(s.seen[-1][4]) < before + 0.1)
 
     s = Stage(120, pace="1").run(8)
     s.desk.mode, s.desk.blackout = "cue", True
@@ -233,7 +258,7 @@ def _calm(c: Checker) -> None:
     rng, s = np.random.default_rng(5), Stage(174, pace="1", beats=1)
     s.desk.mode = "cue"
     for _ in range(400):                            # a DJ at every control at once
-        d, pick = s.desk, rng.integers(8)
+        d, pick = s.desk, rng.integers(10)
         if pick == 0:
             d.blackout = not d.blackout
         elif pick == 1:
@@ -248,6 +273,12 @@ def _calm(c: Checker) -> None:
             s.pos += float(rng.random() * 3)        # This is 1
         elif pick == 6:
             s.bpm = float(rng.uniform(60, 240))
+        elif pick == 7:
+            d.go()
+        elif pick == 8:
+            for _ in range(6):                      # taps faster than the limit
+                d.blink()
+                s.run(0.3)
         else:
             d.next()
         d.seen = s.now
@@ -354,7 +385,9 @@ def _music(c: Checker) -> None:
     c.check("glides through the breakdown", not rises(fast, 18, 23.5), rises(fast, 18, 23.5))
     drop = next(b for b in beats if b >= 24)
     back = next((s[0] for s in fast if s[0] > 20 and s[2]), None)
-    c.check("and comes in with the drop, on its bar", back is not None and abs(back - drop) < 0.15 and bool(rises(fast, drop, drop + 1)), (back, drop))
+    # The kicks on one and three are alike here, so the bar may be counted from either.
+    half = 2 * 60 / 128
+    c.check("and comes in with the drop, on its bar", back is not None and min(abs(back - drop), abs(back - drop - half)) < 0.15 and bool(rises(fast, back, back + 1.1)), (back, drop))
     c.check("never more than three flashes a second", max(most_flashes([s[4][z] for s in p]) for p in (slow, mid, fast) for z in range(7)) <= 3)
 
     c.section("slow music taken for fast")
@@ -383,6 +416,17 @@ def _music(c: Checker) -> None:
     found = {(k, b, s): bars(k, b, s, True) for k, b, s in (("floor", 124, 1), ("floor", 140, 2), ("rock", 100, 3), ("rock", 118, 4), ("half", 110, 5))}
     # A kick on one and three sounds alike: half a bar out is what This is 1 is for.
     c.check("found from the drums and the bass, and never on a snare", sum(v == 0 for v in found.values()) >= 3 and all(v % 2 == 0 for v in found.values()), found)
+    def moves(kind, bpm, seed):
+        """How often the count jumps once it has settled, in music with nothing to tell one from three."""
+        sound, beats = track(bpm, 60, kind, seed=seed)
+        sound, rng = sound.copy(), np.random.default_rng(seed)
+        for k in range(0, len(beats), 2):
+            t = np.arange(int(120 / bpm * HZ)) / HZ
+            _put(sound, beats[k], 0.12 * np.sin(2 * np.pi * rng.choice([55, 62, 73, 82, 98]) * t))
+        seen = [s[1] for s in play(sound, beats=0) if s[0] > 20 and s[1] is not None]
+        return sum(abs(b - a) > 1.5 for a, b in zip(seen, seen[1:]))
+    jumps = {(k, b, s): moves(k, b, s) for k, b, s in (("rock", 105, 1), ("rock", 74, 2), ("rock", 124, 3))}
+    c.check("stays put in a track that doesn't make it clear", max(jumps.values()) <= 1, jumps)
     off = []
     def told(t, ears, desk):
         if 12 <= t < 12 + DT:
@@ -398,8 +442,9 @@ def _music(c: Checker) -> None:
         got = []
         def act(t, ears, desk):
             if 14 <= t < 14 + DT:
-                ears.tap([(k - 7) * gap for k in range(8)])
+                said = ears.tap([(k - 7) * gap for k in range(8)])
                 got.append((ears.bar(), ears._trackers[0].tapped is not None))
+                assert said == ("used" if got[0][1] else "matched")
         play(track(120, 17, kind, seed=3)[0], act)
         return got[0]
     (pos, bpm), own = tapping(0.6)
@@ -408,7 +453,7 @@ def _music(c: Checker) -> None:
     c.check("near the found tempo, the found one is kept", not own and abs(bpm - 120) < 1, bpm)
     (_, bpm), own = tapping(1.0, "floor")
     c.check("at half of it, it is counted at half", not own and abs(bpm - 60) < 1, bpm)
-    for bad in ([0, 1], [0, 0, 0, 0], [-3, -2, -1, float("nan")], [-0.3, -0.2, -0.1, 0]):
+    for bad in ([0, 1], [-2, -1.2, -0.9, 0], [0, 0, 0, 0], [-3, -2, -1, float("nan")], [-0.3, -0.2, -0.1, 0]):
         ears = Listener(np.zeros(HZ * 4, np.float32)).to(1)
         try:
             ears.tap(bad)

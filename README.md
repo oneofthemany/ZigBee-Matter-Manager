@@ -391,7 +391,7 @@ A **Philips Hue Play gradient strip** joined to ZMM can follow whatever an OpenZ
 - **Disco** — rays of alternating colours that change place on the beat, with near-darkness between them. Swaps, bursts from the middle, chases and sweeps, in the order you choose, changing every 1 to 32 beats or never
 - **As lively as the track** — slow or quiet music glides from colour to colour, fast and full music flashes on every beat, and a drop lands on its bar. Or set the pace by hand
 - **Your own colours and shows** — build palettes with a colour picker, save the whole look under a name and bring it back in one press
-- **DJ mode** — a full-screen desk for phone or tablet. Cue a pattern, palette or show and it drops on the first beat of the next bar; build-ups, blackout, tap tempo and a flash fader are under your fingers. Or leave it on Autopilot and step in when you like
+- **DJ mode** — a full-screen desk for phone or tablet. Cue a pattern, palette or show, watch it count down and drop on the first beat of the next bar; build-ups, blackout, tap tempo and a flash fader are under your fingers, and a live picture shows what the strip is doing. Or leave it on Autopilot and step in when you like
 - **Pulse** — the whole strip breathes with the bass, and its colours travel faster as the music fills out
 - **Each track's own BPM** — found on the hub by the same `zmm_eq` engine that does the zone's EQ: it isolates the kick, falls back to the bass and mids or the snare when the kick is buried, and locks a beat grid to it. **Half** and **Double** put it right when a track is ambiguous
 - **Ahead of the sound, not behind it** — ZMM reads what the speakers have been sent but not yet played, so the colours can leave early enough to land on the beat
@@ -400,7 +400,7 @@ A **Philips Hue Play gradient strip** joined to ZMM can follow whatever an OpenZ
 
 <p align="center">
   <img src="docs/images/screenshot-strip-music.jpg" alt="Music tab for a gradient strip with zone, flashes, beats, patterns in order, colours and shows" width="40%">
-  <img src="docs/images/screenshot-strip-dj.jpg" alt="DJ mode with the bar count, pattern pads, a cued pattern, flash and brightness faders, and colour pads" width="40%">
+  <img src="docs/images/screenshot-strip-dj.jpg" alt="DJ mode with a live picture of the strip, the next cue counting down, the bar count, pattern pads, faders and colour pads" width="40%">
   <br><em>Music — set the show, or run it live in DJ mode: the outlined pad starts on the next bar</em>
 </p>
 

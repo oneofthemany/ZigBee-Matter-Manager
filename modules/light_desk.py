@@ -30,6 +30,8 @@ BUILD = (4, 2, 1, 1)                       # beats from flash to flash, bar by b
 BUILD_FROM = 0.35
 COLOURS_BEATS = 64                         # Autopilot's turn for a colour set
 AUTOPILOT = ("party", "rainbow", "sunset", "ocean", "fire")      # nothing tied to a season
+PICKED_BEATS = 16                          # how long Autopilot leaves a cued pattern on, at least
+BLINK_S = 0.3
 GONE_S = 15.0                              # a DJ page not heard from for this long leaves nobody in the dark
 
 Moment = Optional[Tuple[float, float]]     # where in the bars, and beats a minute
@@ -106,6 +108,9 @@ class Desk:
         self._travel, self._glow = 0.0, 0.6
         self._hues: List[List[float]] = []
         self._picked = False                            # the pattern was cued, so it needn't be a ticked one
+        self._shown = 0                                 # the beat until which a cue shows itself in flashes
+        self._blinked = -math.inf
+        self._go = False
         self._moment: Moment = None
         self._show: Dict[str, Any] = {}
         self.leave()
@@ -128,6 +133,14 @@ class Desk:
             del self.cued[what]
         else:
             self.cued[what] = value
+
+    def go(self) -> None:
+        """What waits starts now."""
+        self._go = True
+
+    def blink(self) -> None:
+        """The strip answers a tap."""
+        self._blinked = self._clock()
 
     def next(self) -> None:
         self.cued["pattern"] = self._next(self.cued.get("pattern") or self.pattern)
@@ -161,8 +174,13 @@ class Desk:
                     self._coloured = self._stepped = beat
                 self._beat = beat
                 self._on_beat(beat, moment[1], full)
+            if self._go and self.cued:
+                self._drop(beat)
+        self._go = False
         self._travel += dt * (moment[1] if moment else GLIDE_BPM) / 60 / GLIDE_LAP
         if self.build is not None and self.build >= 0:
+            self.depth = 1.0
+        elif self._showing():
             self.depth = 1.0
         elif self.flash is not None:
             self.depth = min(1.0, 2 * self.flash)
@@ -180,9 +198,9 @@ class Desk:
             self._drop(beat)
         elif free:
             beats = self._show["beats"]
-            if beats and beat - self._since >= beats or not self._picked and self.pattern not in self._show["patterns"]:
+            self._picked = self._picked and beat - self._since < PICKED_BEATS
+            if not self._picked and (beats and beat - self._since >= beats or self.pattern not in self._show["patterns"]):
                 self._change(self._next(self.pattern), beat)
-                self._picked = False
         if self.mode == "auto" and free and bar and beat - self._coloured >= COLOURS_BEATS:
             sets = list(dict.fromkeys([*hue_presets.OWN, *AUTOPILOT]))
             now = self._show["preset"]
@@ -196,9 +214,14 @@ class Desk:
                 self._n += 1
             self._stepped = beat
 
+    def _showing(self) -> bool:
+        return self._beat is not None and self._shown - BAR <= self._beat < self._shown
+
     def _steps(self, beat: int, bpm: float) -> int:
         if self.build is not None and self.build >= 0:
             step = BUILD[(beat - self.build) // BAR]
+        elif self._showing():
+            step = 1
         elif self.flash is not None:
             step = 4 if self.flash < 1 / 3 else 2 if self.flash < 2 / 3 else 1
         else:
@@ -226,10 +249,14 @@ class Desk:
 
     def _drop(self, beat: int) -> None:
         cued, self.cued, self._since = self.cued, {}, beat
+        if self._moment is None:
+            self.blink()                                # no beat to flash on
+        else:
+            self._shown = beat + BAR                    # while gliding, a new pattern alone is hard to see
         if "show" in cued:
             self.over = dict(cued["show"])
             self._show.update(self.over)
-            self.stride, self._picked = None, False
+            self.stride, self._picked, self._coloured = None, False, beat
             self._change(self._show["patterns"][0], beat)
         if "preset" in cued:
             self.over["preset"] = self._show["preset"] = cued["preset"]
@@ -261,11 +288,13 @@ class Desk:
             into = min(0.999, max(0.0, (self._moment[0] - self._stepped) / self._step))
             rays = Rays.lit(self._n + into, zones, self.pattern)
         bright, out = Rays.palette(whole), []
+        blink = max(0.0, 1 - (self._clock() - self._blinked) / BLINK_S)
         for ray, hue in zip(rays, self._hues):
             level = 1 - 0.6 * min(1, ray[0]) if ray else GAP
             colour = bright[(ray[1] + self._shade) % len(bright)] if ray else hue
             d = self.depth if self._moment is not None else 0.0
             level = self._glow + (level - self._glow) * d
+            level += (1 - level) * blink
             colour = [a + (b - a) * d for a, b in zip(hue, colour)]
             out.append((level * brightness * self.gain(), *hue_stream.rgb_xy(*colour)))
         return out

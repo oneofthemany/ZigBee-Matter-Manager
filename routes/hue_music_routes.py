@@ -71,14 +71,18 @@ def register_hue_music_routes(app: FastAPI, get_music: Callable[[], Any]) -> Non
     async def read_dj(ieee: str):
         return _music().dj_seen(ieee)
 
+    @app.get("/api/device/{ieee}/music/dj/live")
+    async def live_dj(ieee: str):
+        return _music().dj_live(ieee)
+
     @app.post("/api/device/{ieee}/music/dj")
     async def dj(ieee: str, body: Dict[str, Any]):
         m = _music()
         try:
-            m.dj(ieee, body)
+            said = m.dj(ieee, body)
         except (AttributeError, TypeError, ValueError) as e:
             raise HTTPException(400, str(e))
-        return m.status(ieee)
+        return {**m.status(ieee), **said}
 
     @app.delete("/api/device/{ieee}/music")
     async def forget_music(ieee: str):

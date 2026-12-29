@@ -43,7 +43,9 @@ NUDGE = 0.35
 OFF_GRID = 0.2                      # of a beat
 PATIENCE = 4                        # looks that must disagree before the grid is laid again
 BAR = 4
-BAR_KEEP, BAR_SURE = 0.97, 4        # how long a beat has a say in where the bar starts; beats in a row to change it
+BAR_KEEP = 0.97                     # how long a beat has a say in where the bar starts
+BAR_SURE = 4                        # beats in a row that must favour another start, at first
+BAR_FIRST, BAR_HOLD, BAR_LEAD = 16, 16, 0.5     # after so many beats: this long, and by this much a beat. A cue waits for it
 HOLLOW, SOLID = 0.35, 0.55          # every other beat this much weaker than the rest: counted at half, and back
 SETTLED = 12                        # beats judged before the count is to be trusted
 COAST_S = 10.0                      # how long the grid runs on through a passage without a beat
@@ -102,7 +104,7 @@ class BeatTracker:
         self._hardest = np.zeros(2)
         self._usual = np.full(3, 1e-6)
         self._tone: Optional[np.ndarray] = None
-        self._judged = self._better = self.settled = 0
+        self._judged = self._better = self._hollow = self.settled = 0
         self.band: Optional[int] = None
         self.clear = 0.0
 
@@ -284,11 +286,16 @@ class BeatTracker:
             if struck_by[0] < struck_by[1] / 2:
                 hollow = 1.0                        # snares alone: the kick between them is only hard to hear
             if self.settled >= SETTLED and not self.corrected and 60 / self._period / 2 >= SLOWEST / 2:
-                self.times = 0.5 if hollow < (HOLLOW if self.times == 1 else SOLID) else 1.0
-            count = 2 * BAR if self.times < 1 else BAR
-            best = int(self._bar.reshape(-1, count).sum(axis=0).argmax())
-            self._better = self._better + 1 if best != int(self.one) % count else 0
-            if self._better >= BAR_SURE and not self.told:
+                times = 0.5 if hollow < (HOLLOW if self.times == 1 else SOLID) else 1.0
+                self._hollow = self._hollow + 1 if times != self.times else 0
+                if self._hollow >= (1 if self.settled <= BAR_FIRST else BAR_HOLD):
+                    self.times, self._hollow = times, 0
+            count, first = 2 * BAR if self.times < 1 else BAR, self.settled <= BAR_FIRST
+            sums, now = self._bar.reshape(-1, count).sum(axis=0), int(self.one) % count
+            best = int(sums.argmax())
+            lead = 0 if first else BAR_LEAD * (1 - BAR_KEEP ** self.settled) / (1 - BAR_KEEP) / count
+            self._better = self._better + 1 if best != now and sums[best] - sums[now] >= lead else 0
+            if self._better >= (BAR_SURE if first else BAR_HOLD) and not self.told:
                 self.one, self._better = float(best), 0
 
     @staticmethod
