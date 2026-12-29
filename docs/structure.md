@@ -1,137 +1,42 @@
+# Where things are
+
 ```
-├── __init__.py
-│
-├── core.py
-├── device.py
-├── main.py
-├── mqtt.py
-├── requirements.txt
-├── zigbee.db
-├── zigbee.db-shm
-├── zigbee.db-wal
-│
-├── config
-│    ├── config.yaml
-│    └── zones.yaml
-│
-├── data
-│    ├── device_settings.json
-│    ├── device_state_cache.json
-│    ├── groups.json
-│    └── names.json
-├── docs
-│    ├── announcement.md
-│    ├── aqare_cluster_guide.md
-│    ├── automations.md
-│    ├── debugging.md
-│    ├── swarm-intelligence.md
-│    ├── mqtt-explorer.md
-│    ├── learning-a-device.md
-│    └── onboarding.md
-│
-├── ha_utils
-│    └── zombie_killer.py
-│   
-├── handlers
-│    ├── __init__.py
-│    ├── aqara.py
-│    ├── base.py
-│    ├── basic.py
-│    ├── blinds.py
-│    ├── fast_path.py
-│    ├── general.py
-│    ├── hvac.py
-│    ├── lighting.py
-│    ├── lightlink.py
-│    ├── power.py
-│    ├── security.py
-│    ├── sensors.py
-│    ├── sonoff_quirk.py
-│    ├── switches.py
-│    ├── tuya.py
-│    └── zigbee_debug.py
-│
-├── logs
-│    ├── zigbee_debug.log
-│    └── zigbee.log
-│
-├── modules
-│    ├── __init__.py
-│    ├── automation.py
-│    ├── automation_api.py
-│    ├── config_enhanced.py
-│    ├── device_ban.py
-│    ├── device_capabilities.py
-│    ├── error_handler.py
-│    ├── groups.py
-│    ├── json_helpers.py
-│    ├── mqtt_explorer.py
-│    ├── mqtt_queue.py
-│    ├── packets_stats.py
-│    ├── reslience.py
-│    ├── swarm
-│    │   ├── __init__.py
-│    │   ├── api.py
-│    │   ├── capabilities.py
-│    │   ├── compiler.py
-│    │   ├── dedupe.py
-│    │   ├── diagnostics.py
-│    │   ├── doctor.py
-│    │   ├── matcher.py
-│    │   ├── network.py
-│    │   ├── patterns
-│    │   │   ├── climate.json
-│    │   │   └── core.json
-│    │   ├── resolver.py
-│    │   ├── stigmergy.py
-│    │   ├── suggestions.py
-│    │   └── virtual.py
-│    ├── touchlink.py
-│    ├── workers.py
-│    ├── zigbee_debug.py
-│    ├── zone_device_config.py
-│    ├── zones_api.py
-│    └── zones.log
-│
-├── static
-│    ├── index.html
-│    ├── css
-│    │   ├── debug.css
-│    │   ├── groups.css
-│    │   ├── mesh.css
-│    │   ├── mqtt-explorer.css
-│    │   └── styles.css
-│    └── js
-│        ├── actions.js
-│        ├── automation-sentence.js
-│        ├── automations-page.js
-│        ├── device-modal.js
-│        ├── devices.js
-│        ├── groups.js
-│        ├── logging.js
-│        ├── main.js
-│        ├── mesh.js
-│        ├── packet-analysis.js
-│        ├── state.js
-│        ├── swarm-suggest.js
-│        ├── system.js
-│        ├── table-sort.js
-│        ├── tab-loader.js
-│        ├── utils.js
-│        ├── vendor-loader.js
-│        ├── websocket.js
-│        ├── workers-page.js
-│        ├── zones.js
-│        └── modal
-│              ├── automation.js
-│              ├── binding.js
-│              ├── clusters.js
-│              ├── config.js
-│              ├── control.js
-│              ├── device-inputs.js
-│              └── overview.js
-└── utils
-      └── zombie_killer.py
+main.py                              the app: FastAPI, startup, the service worker route
+launcher.py                          starts and supervises main.py in the container
+boot_guard.py                        rolls back a failed test deployment before startup
+auth_recover.py                      account recovery, run inside the container
+models.py                            request models
+mqtt.py                              MQTT client
+build.sh, teardown.sh                install and remove
+requirements.txt, requirements.lock
+VERSION
+android/                             the presence and fuel phone app
+beekeeper/                           DNS ad-blocking sidecar
+config/                              config.yaml, zones.yaml, the secrets example
+core/                                the Zigbee service: startup, polling, commands, MQTT, topology
+data/                                runtime state; a volume when installed
+device/                              one device: discovery, handlers, state, commands
+docs/                                these guides, also shown on the Docs tab
+frontend/therapy/                    source of the therapy page
+ha_utils/                            clears stale Home Assistant entities
+handlers/                            one file per cluster family
+learning_recipes/                    the tests that teach ZMM a device
+manager/                             the ZMM Manager on :8001
+modules/                             everything else the app does
+  fuel/                              fuel price providers
+  media/                             players, sources, OpenZone, EQ, therapy audio
+  swarm/                             capabilities and automation suggestions
+recorder/                            clip recording sidecar
+routes/                              the HTTP API
+screenshots/
+scripts/                             upgrades, sidecar services, host updates, audits
+static/                              the web page: index.html, css, js, cast, vendored libraries
+tests/                               one folder per area
+vision/                              camera detection sidecar
+zmm_eq/                              Rust: equaliser and resampler
+zmm_huesync/                         Rust: screen and music to Hue
+zmm_quirks/                          device entries
+zmm_telemetry/                       Rust: telemetry
 ```
 
 ## Shared frontend layers

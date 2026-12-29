@@ -1,4 +1,4 @@
-# ZigBee Manager — Workers
+# Workers
 
 ## Overview
 

@@ -19,7 +19,7 @@ and nowhere else. `modules/location.py` holds it live: `home()` reads it,
 
 **Who changes it.** All three go through `set_home`:
 
-- **Settings → APIs → Weather.** The *Home latitude/longitude* fields are the home's.
+- **Settings → API → Weather.** The *Home latitude/longitude* fields are the home's.
 - **The floor plan's map.** Line the map up under the plan, then *Set as the
   home location* makes the plan's middle the home. That's the most exact way to
   set it ([floor-plan.md § The map backdrop](floor-plan.md#the-map-backdrop)).

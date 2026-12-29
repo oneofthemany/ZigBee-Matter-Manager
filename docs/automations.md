@@ -1,4 +1,4 @@
-# ZigBee Manager — Automation Engine
+# Automation Engine
 
 ## Overview
 
@@ -235,8 +235,8 @@ On the wire: `{"type": "date", "from": "12-01", "to": "01-06"}` or
   It is authenticated like every other API call — send an API token as
   `Authorization: Bearer <token>` — because a webhook can unlock a door; it is
   never a public URL. A JSON object in the body is readable in message text as
-  `{webhook.key}`: posting `{"who": "Charlie"}` to a rule that messages
-  "{webhook.who} is at the gate" says "Charlie is at the gate".
+  `{webhook.key}`: posting `{"who": "Sam"}` to a rule that messages
+  "{webhook.who} is at the gate" says "Sam is at the gate".
 - **Startup** — fires once as the hub starts, a couple of seconds after devices
   load: after a restart, an update, or a power cut. Good for "tell me the hub
   restarted" or re-applying a state that a power cut may have lost.

@@ -1,17 +1,15 @@
-# Zigbee Manager Debugging Guide
+# Debugging Guide
 
 ## Overview
 
-The Zigbee Manager includes comprehensive debugging capabilities to help troubleshoot device communication issues, especially for motion sensors and other battery-powered devices.
+ZigBee Matter Manager includes debugging tools to help troubleshoot device communication issues, especially for motion sensors and other battery-powered devices.
 
 ## Features
 
 ### 1. Frontend Debug Controls
-- **Enable/Disable Debugging**: Toggle debugging on/off via the web interface
-- **File Logging**: Optionally log all debug data to rotating log files
-- **Live Packet View**: See Zigbee packets in real-time
-- **Motion Event Tracking**: Dedicated view for motion sensor events
-- **Downloadable Logs**: Download debug logs for offline analysis
+- **Enable/Disable Debugging**: Toggle packet capture on/off via the web interface
+- **Live Packet View**: See Zigbee packets in real-time, with motion marked
+- **Export**: Save captured packets, or download the log, for offline analysis
 
 ### 2. Debug Capabilities
 - Raw Zigbee packet capture with full decoding
@@ -27,47 +25,40 @@ The Zigbee Manager includes comprehensive debugging capabilities to help trouble
 - Automatic log rotation (10MB per file, 5 backups)
 - Structured log format for easy parsing
 - Separate debug log from main application log
-- Configurable retention policies
 
 ## Usage
 
 ### Enabling Debugging
 
 1. **Via Web Interface**:
-   - Navigate to the "Debug Log" tab
-   - Click "Enable Debug" button
-   - Debugging starts immediately with file logging
+   - Open the **Debug** tab (under **More**)
+   - Click **Packets**, then **Enable Debug**
+   - Capture starts immediately, and is written to the debug log too
 
-2. **Via API**:
+2. **Via API**, with a token ([auth.md](auth.md)):
    ```bash
-   curl -X POST http://localhost:8000/api/debug/enable
+   curl -k -X POST -H "Authorization: Bearer $ZMM_TOKEN" \
+     https://localhost:8000/api/debug/enable
    ```
 
 ### Viewing Debug Data
 
-1. **Live Logs**: Real-time logs appear in the Debug tab
+1. **Live Logs**: Real-time logs appear on the Debug tab's **Logs** page
 
-2. **Packet View**: Click "Packets" to see captured Zigbee packets with:
+2. **Packet View**: Click **Packets** to see captured Zigbee packets with:
    - Timestamp
    - Source device
    - Direction (RX/TX)
    - Cluster information
    - Command details
-   - Decoded payload
+   - Decoded payload, with motion marked
 
-3. **Motion Events**: Click "Motion" to see motion detection events including:
-   - Detection source (IAS Zone, Occupancy Sensing, On/Off cluster)
-   - Detection time and duration
-   - Device information
-
-4. **Download Logs**: Click "Download" to save debug logs locally
+3. **Save it**: **Export** saves the captured packets; **Download** on the Logs page saves the log
 
 ### Filtering
 
-- **Log Level**: Filter by INFO, WARNING, ERROR, DEBUG
-- **Device**: Filter by IEEE address
-- **Packet Importance**: Filter by critical, high, medium, normal
-- **Cluster**: Filter by cluster ID
+- **Logs**: by level (INFO, WARNING, ERROR, DEBUG) and by IEEE address
+- **Packets**: by importance (critical, high, medium, normal), direction, device and cluster
 
 ## Understanding the Output
 
@@ -115,9 +106,11 @@ Report Attributes | temperature=22.5°C
 
 ### Locations
 
-- **Main Log**: `logs/zigbee.log`
-- **Debug Log**: `logs/zigbee_debug.log`
-- **Rotated Logs**: `logs/zigbee_debug.log.YYYYMMDD`
+On the host, in `/opt/.zigbee-matter-manager/logs/`:
+
+- **Main Log**: `zigbee.log`
+- **Debug Log**: `zigbee_debug.log`
+- **Rotated Logs**: `zigbee.log.1` to `.5`, `zigbee_debug.log.1` to `.5`
 
 ### Log Format
 
@@ -133,34 +126,7 @@ Example:
 
 ## Log Rotation
 
-### Automatic Rotation (Built-in)
-
-The Python `RotatingFileHandler` automatically rotates logs when they reach 10MB.
-
-### System Logrotate (Recommended)
-
-For production deployments, use the provided logrotate configuration:
-
-```bash
-# Install logrotate config
-sudo cp zigbee-logrotate.conf /etc/logrotate.d/zigbee-gateway
-sudo chmod 644 /etc/logrotate.d/zigbee-gateway
-
-# Test configuration
-sudo logrotate -d /etc/logrotate.d/zigbee-gateway
-
-# Force rotation (for testing)
-sudo logrotate -f /etc/logrotate.d/zigbee-gateway
-```
-
-### Customising Rotation
-
-Edit `/etc/logrotate.d/zigbee-gateway` to customize:
-
-- **Rotation frequency**: `daily`, `hourly`, `weekly`, `monthly`, `size 10M`
-- **Retention**: `rotate 7` (keep 7 rotated files)
-- **Compression**: `compress`, `delaycompress`
-- **Max age**: `maxage 30` (delete files older than 30 days)
+The app rotates both logs itself: each file is closed at 10 MB and the last 5 are kept, so each log takes at most about 60 MB. There is nothing to set up.
 
 ## Troubleshooting Common Issues
 
@@ -187,22 +153,9 @@ app: opening the cache drops the damaged indexes, and the next prune succeeds.
 If you only restart, an older build fails again about 6 hours later, at the
 next prune.
 
-### Debug Logs Growing Too Large
+### The Debug Log Doesn't Go Back Far Enough
 
-1. **Disable debugging** when not needed
-2. **Configure logrotate** for more aggressive rotation:
-   ```
-   # Rotate every hour, keep only 10 files
-   hourly
-   rotate 10
-   size 5M
-   ```
-
-3. **Use filters** to reduce captured data:
-   ```python
-   debugger.set_filter(ieee="00:17:88:)  # Only one device
-   debugger.set_filter(cluster=0x0006)  # Only On/Off cluster
-   ```
+It keeps about 60 MB, so a busy mesh soon pushes out older packets. **Disable debugging** when you don't need it, and download the log soon after you reproduce a problem.
 
 ### Performance Impact
 
@@ -211,32 +164,31 @@ Debugging has minimal performance impact:
 - **Memory**: ~50MB for 1000 packets
 - **Disk I/O**: ~1MB/minute during active debugging
 
-Disable debugging in production or use filters to minimize overhead.
+Disable debugging when you have finished.
 
 ## API Reference
 
 ### Enable Debugging
 ```
 POST /api/debug/enable
-Body: { "file_logging": true }
-Response: { "status": "enabled", "file_logging": true }
+Response: { "enabled": true, "file_logging": true }
 ```
 
 ### Disable Debugging
 ```
 POST /api/debug/disable
-Response: { "status": "disabled" }
+Response: { "enabled": false }
 ```
 
 ### Get Debug Status
 ```
 GET /api/debug/status
-Response: {
+Response (among other counters): {
   "enabled": true,
-  "file_logging": true,
-  "packets_captured": 1234,
-  "total_packets": 5678,
-  "motion_events": 42
+  "packets_captured": 1000,
+  "attribute_updates_captured": 500,
+  "cluster_commands_captured": 12,
+  "errors_captured": 0
 }
 ```
 
@@ -245,9 +197,12 @@ Response: {
 GET /api/debug/packets?limit=100&importance=critical
 Response: {
   "success": true,
-  "packets": [...]
+  "packets": [...],
+  "count": 12
 }
 ```
+
+`ieee`, `cluster` (as a decimal number) and `direction` filter too.
 
 ### Download Log File
 ```
@@ -262,11 +217,7 @@ Response: {
 
 1. **Enable debugging only when needed** - it generates significant log data
 2. **Use filters** to focus on specific devices or clusters
-3. **Configure logrotate** for production environments
-4. **Monitor disk space** when debugging is enabled for extended periods
-5. **Download and analyse logs offline** for complex issues
-6. **Disable file logging** if you only need live monitoring
-7. **Clear debug data** periodically to free memory
+3. **Download and analyse logs offline** for complex issues
 
 ## Advanced Debugging
 
@@ -309,6 +260,7 @@ For issues or questions:
 ## License
 
 See main project LICENSE file.
+
 ## Signal Inspector
 
 `modules/signal_inspector.py` is universal, device-agnostic signal capture.

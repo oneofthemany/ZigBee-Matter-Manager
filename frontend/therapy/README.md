@@ -3,8 +3,8 @@
 Source for the ambient sound-therapy SPA served at `/static/therapy/`
 (opened from the Media tab). Binaural beats and soundscapes are synthesized
 client-side with the Web Audio API; guided-voice overlays call the backend
-`POST /api/tts`, which fronts the wyoming-piper container
-(see `modules/media/therapy_tts.py`).
+`POST /api/tts`, which speaks with Kokoro inside the app, or with a wyoming-piper
+container when `media.therapy.engine` is `wyoming` (see `docs/speaker_sync.md`).
 
 Originally the standalone `music_therapy` podman project on the NUC; the Node
 `server.js` and its Piper sidecar were replaced by the FastAPI TTS routes, so

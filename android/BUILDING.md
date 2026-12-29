@@ -203,7 +203,7 @@ you.
 
 ## 6. Hub prerequisites
 
-The app talks to two endpoints and nothing else. Before pairing:
+The app talks to your hub and nothing else (§7). Before pairing:
 
 1. **Serve the hub over HTTPS.** The app refuses `http://` — a bearer token on
    plaintext is readable by anyone on the network. A self-signed certificate is
@@ -220,10 +220,11 @@ The app talks to two endpoints and nothing else. Before pairing:
    You want a line containing `IP Address:192.168.1.x` (your hub's address).
    Missing, and every connection fails hostname verification no matter what
    else is correct.
-3. **Enable presence for your user** — Settings → Auth → Users → edit user →
-   tick **Mobile presence**. Then set home lat/lon and radius in the Presence
-   tab.
-4. **Issue a scoped token** — Settings → Auth → Tokens. It needs exactly:
+3. **Enable presence for your user** — Settings → User Accounts → Admin Auth →
+   Users → edit user → tick **Mobile presence**. Then set home lat/lon and
+   radius under Settings → User Accounts → Presence.
+4. **Issue a scoped token** — Settings → User Accounts → Admin Auth → Tokens.
+   It needs exactly:
 
    | Scope | Why |
    |---|---|
@@ -240,11 +241,15 @@ The app talks to two endpoints and nothing else. Before pairing:
 
 If you're reading the source before installing, these are the parts that matter:
 
-**Where it connects.** `HubClient.kt` — two endpoints, both on the hub URL you
-type. There is no analytics, crash reporting or telemetry anywhere in this app.
+**Where it connects.** `HubClient.kt` — four endpoints, all on the hub URL you
+type: your own presence record, your position reports, the household's places and
+nearby fuel prices. There is no analytics, crash reporting or telemetry anywhere in this app.
 
-**What it sends.** `GeofenceReceiver.kt` posts latitude, longitude, accuracy and
-a timestamp on geofence crossings only. Not a continuous track.
+**What it sends.** `HubClient.fixPayload` builds every report: latitude,
+longitude, accuracy, a timestamp and what triggered it, with speed, bearing,
+altitude and activity when the phone has them. When it reports is in
+[the README](README.md#what-it-does). A drive adds a trip id and motion readings,
+one report a minute: that is a track of the drive.
 
 **How it authenticates the hub.** `CertPin.kt`, and it depends on how your hub
 is reached. The app decides once, at pairing, by attempting an ordinary
@@ -298,7 +303,7 @@ One URL everywhere is also one trust mode everywhere.
 
 **Dependencies.** One third party: `play-services-location`, unavoidable
 because OS geofencing lives in Play Services. Everything else is AndroidX and
-Kotlin. Networking is plain `HttpURLConnection` — two endpoints don't justify a
+Kotlin. Networking is plain `HttpURLConnection` — four endpoints don't justify a
 library, and each dependency is another thing that could talk to someone who
 isn't your hub.
 

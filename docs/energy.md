@@ -27,7 +27,7 @@ octopus:
 
 The API key is not part of this block: config.yaml is tracked in git. It lives
 in `config/secrets.yaml` under `octopus.api_key`, written there by Settings →
-APIs → Energy, or comes from the `ZMM_OCTOPUS_API_KEY` environment variable,
+API → Energy, or comes from the `ZMM_OCTOPUS_API_KEY` environment variable,
 which wins. A key left in config.yaml by an older version is moved to
 secrets.yaml on the next start.
 
@@ -93,4 +93,4 @@ Octopus data lives in its own `data/octopus.duckdb`; see
 `static/js/energy.js` renders into `#energyDashboard`, called from `main.js`,
 auto-refreshing every 5 minutes while the tab is visible. It works with Octopus
 disabled, showing the local smart-plug breakdown plus a pointer to
-Settings → APIs → Energy.
+Settings → API → Energy.

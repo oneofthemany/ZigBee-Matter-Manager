@@ -28,7 +28,7 @@ A global debugger instance that:
 - `ClusterHandler` is the base class for all cluster-specific logic.
 - `@register_handler(cluster_id)` registers a handler in the global `HANDLER_REGISTRY`.
 - `handlers/__init__.py` imports all handler modules (security, sensors, general, hvac, tuya) so their decorators run and the registry is populated.
-- `device.py` (not shown here) looks up handlers with `get_handler_for_cluster(cluster_id)` when attaching clusters to devices.
+- The `device/` package (`device/handlers.py`) looks up handlers with `get_handler_for_cluster(cluster_id)` when attaching clusters to devices.
 
 #### 3. Existing handler families
 
@@ -45,14 +45,14 @@ When onboarding a new device, your goal is usually to reuse one of these handler
 
 ## 2. Zigbee Debugger Reference
 
-This section is a drop-in replacement / update for `debugging.md`.
+The debugger from code. For the Debug tab, see [debugging.md](debugging.md).
 
 ### 2.1 What the debugger does
 
-The global debugger lives in `zigbee_debug.py`:
+The global debugger lives in `modules/zigbee_debug.py`:
 
 ```python
-# zigbee_debug.py
+# modules/zigbee_debug.py
 debugger = ZigbeeDebugger()
 
 def get_debugger() -> ZigbeeDebugger:
@@ -78,26 +78,25 @@ The debugger:
 
 ### 2.2 Enabling / disabling debugging
 
-From any backend code (e.g. your API, startup routine, or REPL):
+From any code running inside the app:
 
 ```python
-from zigbee_debug import get_debugger
+from modules.zigbee_debug import get_debugger
 
 debugger = get_debugger()
 
-# Enable debugging (logs to zigbee_debug.log by default)
-debugger.enable(file_logging=True)
+# Enable debugging (logs to logs/zigbee_debug.log)
+debugger.enable()
 
 # Optionally disable later
 debugger.disable()
 ```
 
-- `file_logging=True` ensures all important events go into `logs/zigbee_debug.log`.
 - You can safely call `enable()` multiple times; it just flips the flag and logs the change.
 
 ### 2.3 How packets get into the debugger
 
-`ZigbeeDebugger.capture_packet(...)` is intended to be called from your zigpy / ZHA core whenever a raw ZCL payload is seen:
+`ZigbeeDebugger.capture_packet(...)` is called by the Zigbee service whenever a raw ZCL payload is seen:
 
 ```python
 debugger.capture_packet(
@@ -196,52 +195,47 @@ Reads `logs/zigbee_debug.log` and returns the last N lines, or a readable error.
 
 ## 3. Onboarding a New Device – High-Level Flow
 
-This is the end-to-end flow you should follow whenever you want to support a new Zigbee device (sensor, plug, TRV, Tuya thing, etc.).
+Most devices need no code: try [Teaching ZMM a new device](learning-a-device.md) first. This is the end-to-end flow for writing a handler when that isn't enough (a Tuya device with its own protocol, say).
 
 ### Step 0 – Requirements
 
 You should have:
 
-- Backend running (ZHA/zigpy based).
-- Access to the filesystem and Python REPL or logs.
-- Ability to restart the backend.
-- This repo with `zigbee_debug.py` and the `handlers/` package.
+- ZMM running, with access to its logs (`/opt/.zigbee-matter-manager/logs/`).
+- A way to edit its code and restart it: the **Editor** tab, or your own checkout.
+
+The Python snippets below run inside the app's own process. From outside it, the same information is on the **Debug** tab and its API ([debugging.md](debugging.md)).
 
 ### Step 1 – Enable debugging and clear history
 
-Make sure debugging is enabled:
+In the UI: **Debug → Packets → Enable Debug**. From code:
 
 ```python
-from zigbee_debug import get_debugger
+from modules.zigbee_debug import get_debugger
 dbg = get_debugger()
-dbg.enable(file_logging=True)
+dbg.enable()
 dbg.clear()  # optional, to start with a clean slate
 ```
 
 Optionally set filters to the joining device once you know its IEEE.
 
-### Step 2 – Pair the new device via ZHA
+### Step 2 – Pair the new device
 
-Pair the device as usual in ZHA (add device mode).
+Open the **Pairing** dropdown in the navbar, allow joining, and put the device in pairing mode.
 
-When it joins, ZHA / zigpy will:
+When it joins, ZMM will:
 
 1. Discover endpoints and clusters.
-2. Instantiate ClusterHandlers for any known cluster IDs (those present in `HANDLER_REGISTRY`).
+2. Instantiate ClusterHandlers for any known cluster IDs (those present in `HANDLER_REGISTRY`), and a generic one for the rest.
 
-**Tip:** Your `device.py` (or equivalent) should log something like:
-
-- Device IEEE, NWK
-- Endpoints and cluster IDs
-
-Keep an eye on `zigbee_debug.log` and normal application logs during join.
+Keep an eye on `zigbee_debug.log` and the application log during the join.
 
 ### Step 3 – Identify the important clusters
 
 Use any combination of:
 
-- The ZHA UI / device view
-- Your `device.py` logs
+- The device window (**Manage** in the device list)
+- The application log
 - The debug summary:
 
 ```python
@@ -514,10 +508,10 @@ Otherwise, `@register_handler` will never execute and your handler won't be visi
 Here's the condensed checklist you can follow for each new device model:
 
 1. **Enable debugging & clear old data:**
-   - `dbg.enable(file_logging=True)`
+   - `dbg.enable()`
    - `dbg.clear()`
 
-2. **Pair the device in ZHA:**
+2. **Pair the device:**
    - Note its IEEE address.
    - Confirm endpoints and cluster IDs in logs.
 

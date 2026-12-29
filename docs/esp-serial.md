@@ -1,6 +1,6 @@
 # Speakers on USB serial
 
-**Settings → APIs → Speakers** (add it under *Add API*). Local control and
+**Settings → API → Speakers** (add it under *Add API*). Local control and
 recovery for ESP32 speakers such as the Home Assistant Voice PE, over USB:
 read the log, set Wi-Fi, read device facts, back up, flash and restore.
 

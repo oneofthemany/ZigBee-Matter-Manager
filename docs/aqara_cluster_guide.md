@@ -156,9 +156,8 @@ success = await handler.write_attribute(
 # Start calibration (takes ~2 minutes)
 await handler.write_attribute(handler.ATTR_MOTOR_CALIBRATION, 1)
 
-# Monitor status (will auto-update to 0 when complete)
-# Or manually check:
-status = await handler.read_attribute(handler.ATTR_MOTOR_CALIBRATION)
+# 0x0270 is write-only: the result is the separate "calibrated" flag
+ready = await handler.read_attribute(handler.ATTR_CALIBRATED)
 ```
 
 ## Device Type Detection
@@ -253,7 +252,7 @@ Configuration options are exposed via `get_configuration_options()`:
         {"value": 0, "label": "Disabled"},
         {"value": 1, "label": "Enabled"}
     ],
-    "attribute_id": 0x0272,
+    "attribute_id": 0x0273,
     "manufacturer_code": 0x115F
 }
 ```
@@ -290,7 +289,7 @@ Aqara 0xFCC0 unknown attr 0x0123 = 45
 - Supports all thermostat attributes
 - Window detection is HIGHLY recommended
 - Calibration needed after battery replacement
-- External sensor support via 0x027C/0x027D
+- External sensor support via the framed protocol on 0xFFF2
 
 ### Aqara Motion Sensor P1 (lumi.motion.ac02)
 - Use 0x0102 to prevent rapid re-triggering

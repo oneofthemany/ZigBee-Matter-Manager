@@ -48,7 +48,7 @@ Around that core the app has grown into the hub for the house:
 
 - it **runs the heating** — thermal modelling, per-room control, solar gain, radiator sizing;
 - it **watches the energy** — Octopus smart-meter consumption, tariffs and live demand;
-- it **plays the music** — multi-room Cast/AirPlay/Sonos sync with its own clock discipline, server-side EQ and neural TTS;
+- it **plays the music** — multi-room Cast sync with its own clock discipline, AirPlay and Sonos players, server-side EQ and neural TTS;
 - it **blocks the ads** — a network-wide DNS sinkhole running as an always-on sidecar;
 - it **tracks the driving** — trips, driving style, driver attribution and cheapest-fuel lookups, with an Android companion app and an Android Auto screen;
 - it **knows who's home** — per-user presence from phones, shared geofenced places, and RSSI-based room occupancy from the mesh itself;
@@ -135,7 +135,7 @@ The Zigbee/Matter half of the app — radios, devices, groups, firmware and rule
 
 A protocol-agnostic JSON description of a device model that covers **Zigbee and Matter with one schema**. Supersedes — and stays backwards-compatible with — the older split of `device_overrides.py` (Zigbee attribute renaming) and `matter_definitions.py`.
 
-- **Discover / Signals / Assemble** — a three-step workflow in the device modal's Profile tab: watch what the device actually emits, map the signals you recognise, then assemble a reusable profile
+- **Discover / Signals / Assemble** — a workflow in the device window under **Advanced → Device definition**: watch what the device actually emits, map the signals you recognise, then assemble a reusable profile
 - **Universal signal capture** — the Signal Inspector records every raw `(source, address, value)` a device emits, with no device-class knowledge, so unknown hardware is mappable rather than opaque
 - **Model-level promotion** — map once, promote to the model, and every device of that type inherits it
 - **Manufacturer-aware** — known clusters (Aqara `0xFCC0`, Tuya `0xEF00`, Philips `0xFC00`, IKEA `0xFC7C`) get intelligent prefixing and manufacturer-code handling
@@ -169,23 +169,23 @@ Full **Matter** support alongside Zigbee — devices from both protocols appear 
 **Two transport options:**
 
 - **Matter-over-WiFi** — Commission any WiFi-based Matter device (Eve, Nanoleaf, Aqara Hub M3 accessories, TP-Link Tapo Matter, etc.) using the 11-digit setup code or the QR numeric pairing code.
-- **Matter-over-Thread** — Uses the Sonoff MG24 dongle in **MultiPAN RCP** mode, which runs Zigbee *and* Thread simultaneously on the same radio. An embedded OpenThread Border Router (`otbr-agent`) provides the Thread network, and devices like Thread TRVs (IKEA BILRESA, Eve Thermo) commission onto it the same way.
+- **Matter-over-Thread** — Uses a Silicon Labs dongle such as the Sonoff MG24 in **MultiPAN RCP** mode, which runs Zigbee *and* Thread simultaneously on the same radio. An embedded OpenThread Border Router (`otbr-agent`) provides the Thread network, and Thread devices (IKEA BILRESA remotes, Eve Thermo valves) commission onto it the same way.
 
 - **Unified device list** — Matter and Zigbee in the same table with protocol badges
 - **Cross-protocol automations** — a Zigbee motion sensor can turn on a Matter lamp and vice versa
-- **Zero overhead when disabled** — if `matter.enabled` is false, no Matter code runs at all
+- **Zero overhead when disabled** — if `matter.enabled` is false, neither the Matter server nor the bridge is started
 - **Auto-restart on crash** — health monitoring with exponential backoff (up to 5 retries)
 
 See **[docs/matter.md](docs/matter.md)** for the full reference, and **[docs/multipan.md](docs/multipan.md)** for the dual-protocol radio.
 
 ### MultiPAN (Zigbee + Thread on one radio)
 
-The **Sonoff Zigbee Dongle Plus-E (MG24)** running MultiPAN RCP firmware serves both the Zigbee mesh and the Thread network concurrently — halving your USB port requirement for Matter-over-Thread households.
+A **Sonoff MG24 dongle** running MultiPAN RCP firmware serves both the Zigbee mesh and the Thread network concurrently — halving your USB port requirement for Matter-over-Thread households.
 
-- **Single radio, two protocols** — MG24 acts as a Zigbee NCP for zigpy/bellows *and* as a Radio Co-Processor for OpenThread, multiplexed over one serial link by Silicon Labs' CPC daemon
+- **Single radio, two protocols** — the MG24 acts as a Radio Co-Processor for the host's Zigbee stack *and* for OpenThread, multiplexed over one serial link by Silicon Labs' CPC daemon
 - **Silicon Labs daemons, managed** — `modules/multipan.py` runs `cpcd` (the serial multiplexer) and `zigbeed` (the Zigbee stack) as supervised subprocesses, and points bellows at `zigbeed`'s socket
 - **In-process PTY bridge** — `modules/pty_bridge.py` replaces `socat` with an asyncio PTY↔TCP relay: no external binary, per-frame logging, lifecycle tied to the MultiPAN manager
-- **Embedded OpenThread Border Router** — `otbr-agent` runs inside the container, bound to the MG24 via D-Bus
+- **Embedded OpenThread Border Router** — `otbr-agent` runs inside the container and reaches the MG24 through `cpcd`
 - **Dongle Jedi setup wizard** — guided first-boot flow that detects the dongle, confirms firmware, forms or joins a Thread network, and writes the dataset into `config.yaml`
 - **Link-state handshake recovery** — stale CPC I-frames from a previous boot are drained and acknowledged before SABM, preventing the "dongle unresponsive after restart" failure
 
@@ -207,7 +207,7 @@ A full state-machine automation system that executes directly at the gateway wit
 - **Multi-Condition Rules** — Up to 5 AND conditions with sustain timers per source device
 - **Prerequisites** — Check other device states before firing, with NOT negation and OR logic across time windows
 - **Recursive Action Sequences** — Command, Delay, Wait For, Gate, If/Then/Else branching, Parallel execution
-- **Group, user and worker targets** — Command steps can target Zigbee groups; presence users and workers are virtual devices, so "when Sean arrives at Office" and "put the house into night mode" are both ordinary rules
+- **Group, user and worker targets** — Command steps can target Zigbee groups; presence users and workers are virtual devices, so "when Alex arrives at Office" and "put the house into night mode" are both ordinary rules
 - **Value references** — a command value or a condition threshold can read another device's live attribute (`{"worker": "comfort_temp"}`) instead of carrying a literal, so one shared number drives many rules
 - **Day-of-Week Filtering** and a **30-second time-boundary scheduler** so rules fire on exact times, not only on device changes
 - **Trace Log** — Real-time colour-coded evaluation history
@@ -361,7 +361,7 @@ See **[docs/energy.md](docs/energy.md)**.
 
 Multi-room audio with the sync problem solved in the source, not the vendor's app.
 
-- **OpenZone** — synchronised multi-speaker casting across **Google Cast, AirPlay/RAOP, Sonos/UPnP and generic HTTP renderers**, using groups defined in ZMM rather than the Google Home app. Target accuracy is ±2 ms between any two devices, achieved with source-side clock discipline and no vendor grouping mechanism.
+- **OpenZone** — synchronised playback across **Google Cast speakers, and phones, tablets and computers that join from a web page**, using groups defined in ZMM rather than the Google Home app, with source-side clock discipline and no vendor grouping mechanism.
 - **Chirp calibration** — a recorded test tone measures each speaker's real latency through a microphone, so the offsets are measured rather than guessed.
 - **Server-side EQ** — Cast targets expose no DSP API, so ffmpeg decodes to PCM, the `zmm_eq` Rust biquad chain filters it, and the result is served as an endless WAV. Slider changes swap coefficients atomically on the live stream, so a band is audible in under a second with no restart.
 - **Sources** — internet radio, Tidal, local files, and anything else ffmpeg can open.
@@ -464,6 +464,24 @@ Place search is local-first against a per-country postal dataset on the hub, so 
 
 See **[docs/presence_detection.md](docs/presence_detection.md)** and **[docs/place-search.md](docs/place-search.md)**.
 
+### 📷 Cameras, Recordings & Vision
+
+RTSP/ONVIF cameras behind ZMM's own login, with every sidecar optional and switched on from the ZMM Manager.
+
+- **Live view** — a `go2rtc` sidecar turns RTSP into something a browser can play; neither it nor a camera is ever reachable from the browser directly
+- **Recordings** — clips of events, or everything plus clips, and by default only while the house mode is away or holiday
+- **Object detection** — person, vehicle and animal as ordinary signals on each camera, detected on the hub (a Coral if there is one, otherwise the CPU), so rules and alarm zones use them like any sensor
+
+See **[docs/cameras.md](docs/cameras.md)**, **[docs/recordings.md](docs/recordings.md)** and **[docs/vision.md](docs/vision.md)**.
+
+### 🚨 House Mode & Alarm
+
+One house mode (home / away / night / holiday) in the header, which rules can test and set and which can follow presence, and an alarm with zones, PINs and sirens built on the sensors you already have. See **[docs/house-mode-and-alarm.md](docs/house-mode-and-alarm.md)**.
+
+### 📶 Wi-Fi Devices — Shelly, ESPHome & Hue Sync
+
+**Shelly** (Gen1 and Gen2+), **ESPHome** and the **Philips Hue HDMI sync box**, all on their local APIs with no vendor cloud. They join the device list and work in rules, Frames, rooms and alarm zones like any Zigbee or Matter device. See **[docs/wifi-devices.md](docs/wifi-devices.md)** and **[docs/hue-sync.md](docs/hue-sync.md)**.
+
 ### 🔒 Physical Security & Climate
 
 - **Smart locks** — Nuki over the LAN bridge HTTP API (hashed-token auth by default, since the plain form leaks the token to anything watching LAN traffic), plus bridge-less Nuki locks over Matter. Providers come from a registry so the Security tab builds itself.
@@ -552,8 +570,8 @@ An editor for the running container, with the safety rails that makes necessary.
 Upgrade from the web UI — no SSH, no `build.sh` re-run. The system pulls a tagged release from GitHub, builds a new container image in the background while the current app keeps running, then atomic-swaps when you choose. If the new container fails to start or fails health-check, it rolls back automatically.
 
 - **Blue-green deployment** — new image builds in parallel; only the final swap causes a brief (~15 s) interruption
-- **Atomic swap with auto-rollback** — health-check-gated; if the new container doesn't respond at `/api/system/health` within 60 s, the previous container is restored
-- **One-click manual rollback** — the previous container and image are retained after every successful upgrade, and rollback to *any* retained version is driven from the [ZMM Manager](#-zmm-manager-the-sidecar), so it works with the app down
+- **Atomic swap with auto-rollback** — health-check-gated; the new container has up to 5 minutes to pass `/api/system/health` twice, then must stay healthy for a further 3; if it doesn't, the previous version is restored
+- **One-click manual rollback** — previous images are retained after every successful upgrade (two by default), and rollback to *any* retained version is driven from the [ZMM Manager](#-zmm-manager-the-sidecar), so it works with the app down
 - **GitHub tag polling** — background check every 6 hours with a toast when a release appears; manual "Check now" too
 - **Configurable auto-update** — off by default; when enabled, updates install only inside a quiet window (default 03:00–05:00) so the hub never restarts mid heating cycle or mid pairing
 - **Restart guard** — after a swap the watcher health-checks the new version and then soaks it for a stability period, up to **eight minutes** in total. A deliberate restart in that window is indistinguishable from a crash, so **Save & Restart and Restart Service are refused while it is open** — otherwise a settings change made just after upgrading would roll back a release that was fine. The controls disable themselves and say how long is left; the server enforces it regardless
@@ -705,6 +723,7 @@ Access at **https://YOUR_IP:8000**. All tabs update in real time over the WebSoc
 | **Devices** | Main device table — LQI, status, last seen, OTA and protocol badges, chambers, per-device modal |
 | **Groups** | Create and control native Zigbee groups |
 | **Frames** | Auto-generated dashboards laid out by chamber or device type |
+| **Cameras** | Live view, recordings and clips, named people, and camera setup |
 | **Media** | Players, OpenZone sync groups, EQ, radio / Tidal / therapy sources, lyrics |
 | **Automations** | All rules across all devices, with the AI builder, filtering, inline edit and trace log |
 | **Heating** | EPC rating, thermal profiles, radiator sizing, circuit/room controller, 24h history, efficiency tips |
@@ -716,7 +735,7 @@ Access at **https://YOUR_IP:8000**. All tabs update in real time over the WebSoc
 | **MQTT Explorer** | Real-time MQTT traffic monitor and publish tool |
 | **Debug** | Live logs, Signal Inspector and raw packet analyser |
 | **System Overview** | Host vitals, 1h history and telemetry database size/retention |
-| **Settings** | Nine-panel settings surface — see below |
+| **Settings** | Ten-panel settings surface — see below |
 | **Editor** | In-app code editor with test, backup and rollback |
 | **Docs** | The bundled `docs/*.md` rendered as an in-app wiki |
 
@@ -726,10 +745,11 @@ Access at **https://YOUR_IP:8000**. All tabs update in real time over the WebSoc
 |:---|:---|
 | **Configuration** | Zigbee Radio, MQTT, Home Assistant, Web (incl. HTTPS/SSL), OTA and Backup — form-based, writes `config.yaml`, no manual YAML required |
 | **Notifications** | Alert rules, web-push subscriptions and delivery preferences |
-| **API** | External integrations, one sub-tab each — Weather (Open-Meteo, free, no key), media providers, Air Con, Octopus Energy, Blueair, HomeKit TVs, Fuel and smart locks ([docs/external-apis.md](docs/external-apis.md)) |
+| **API** | External integrations, one sub-tab each — Weather (Open-Meteo, free, no key), media providers, Air Con, Octopus Energy, Blueair, HomeKit TVs, Shelly, ESPHome, Hue Sync, USB speakers, Fuel and smart locks ([docs/external-apis.md](docs/external-apis.md)) |
 | **Audio** | Media players, OpenZone groups, chirp calibration and the Sync Lab |
 | **Network** | Thread border router, Spectrum Analysis and Zigbee Security credentials (PAN ID, Extended PAN ID, network key, with per-field regenerate) |
 | **User Accounts** | My Account, admin user/group/token management, and per-user presence settings |
+| **Security** | House mode and the alarm — zones, PINs and sirens |
 | **Remote Access** | Managed Cloudflare Tunnel — token and quick modes |
 | **AI** | Host capability assessment, local Ollama/SGLang management, and provider configuration |
 | **Upgrade** | Application upgrade, host OS updates, Python dependencies and Rust components |
@@ -747,11 +767,15 @@ Access at **https://YOUR_IP:8000**. All tabs update in real time over the WebSoc
 | **Control** | Send commands — on/off, brightness, colour picker, thermostat setpoints, cover position |
 | **History** | Per-device attribute history from the telemetry store |
 | **OTA** | Firmware — check, notify, install, live progress |
-| **Binding** | View and manage ZCL bindings between devices |
-| **Clusters** | Raw cluster browser — read attributes, explore endpoints |
 | **Automation** | Per-device rule builder |
-| **Profile** | Discover / Signals / Assemble — live signal capture and device profile authoring |
-| **Settings** | MQTT QoS, polling, reporting intervals and device-specific behaviour |
+| **Settings** | Zigbee only: MQTT QoS, polling, reporting intervals and device-specific behaviour |
+| **Advanced → Binding** | Zigbee only: view and manage ZCL bindings between devices |
+| **Advanced → Clusters** | Raw cluster browser — read attributes, explore endpoints |
+| **Advanced → Device definition** | Zigbee only: live signal capture and device profile authoring |
+| **Advanced → Endpoints** | Matter only: the device's endpoints |
+
+Wi-Fi devices, cameras, air conditioners, purifiers, TVs and bridge-connected
+locks open their own window instead.
 
 <p align="center">
   <img src="docs/images/screenshot-device-modal.jpg" alt="Device modal overview tab with maintenance, readings and configuration" width="85%">
@@ -809,9 +833,11 @@ Configuration is managed through the **Settings** tab, which provides structured
 | `weather` | Open-Meteo poll interval and optional MQTT publish (coordinate fallback for `location`) |
 | `media` | Players, Cast/OpenZone sync, EQ, TTS |
 | `heating` | Circuits, rooms, TRVs, external sensors, controller behaviour |
-| `mqtt` | Broker connection, base topic, discovery prefix |
+| `mqtt` | Broker connection, base topic, QoS |
 | `logging` | Levels and debug capture |
 | `web` | Host, port, SSL |
+| `deploy` | Whether an in-app code deploy rolls back when the app fails to come up |
+| `octopus` | Octopus Energy integration, including how long its history is kept |
 | `ota` | Enable flag and image providers |
 | `security` | Smart-lock providers (Nuki bridge and Matter) |
 | `matter` | Enable flag and python-matter-server port |
@@ -825,19 +851,17 @@ Configuration is managed through the **Settings** tab, which provides structured
 ```yaml
 zigbee:
   port: /dev/ttyACM0          # Serial port, or socket://host:port for MultiPAN
-  baudrate: 115200
   channel: 25                  # Auto-selected via spectrum analysis or manual
   pan_id: "0x1A2B"            # Auto-generated on first boot
   extended_pan_id: "..."       # Auto-generated on first boot
   network_key: [...]           # Auto-generated on first boot (16 bytes)
 
 mqtt:
-  host: 192.168.1.x
-  port: 1883
+  broker_host: 192.168.1.x
+  broker_port: 1883
   username: mqtt_user
   password: mqtt_pass
-  base_topic: zmm
-  discovery_prefix: homeassistant
+  base_topic: zigbee_manager
 
 # Where this hub is. Used to pick region-specific data sources — currently the
 # fuel price feed, which differs by country and, in Australia, by state.
@@ -912,6 +936,8 @@ signals are the agreed next tier.
 
 ### Log Files
 
+Under `/opt/.zigbee-matter-manager/` on the host.
+
 | File | Content |
 |:---|:---|
 | `logs/zigbee.log` | Main application log |
@@ -924,7 +950,7 @@ sudo systemctl status zigbee-matter-manager             # Check service status
 sudo systemctl kill -s SIGKILL zigbee-matter-manager    # Kill the service
 sudo systemctl start zigbee-matter-manager              # Start the service
 sudo journalctl -u zigbee-matter-manager -f             # Follow system logs
-sudo tail -f /opt/zigbee_matter_manager/logs/zigbee.log # Follow app logs
+sudo tail -f /opt/.zigbee-matter-manager/logs/zigbee.log # Follow app logs
 ```
 
 ### Coordinator / USB device not detected
@@ -958,26 +984,24 @@ Check the **[ZMM Manager](#-zmm-manager-the-sidecar)** at `https://YOUR_IP:8001`
 systemctl status zmm-upgrade.path zmm-upgrade.service
 
 # View the build / swap log
-tail -100 ~/.zigbee-matter-manager/data/upgrade/build.log
-tail -100 ~/.zigbee-matter-manager/logs/upgrade_watcher.log
+sudo tail -100 /opt/.zigbee-matter-manager/data/upgrade/build.log
+sudo tail -100 /opt/.zigbee-matter-manager/logs/upgrade_watcher.log
 
 # Clear a stale lock if the UI shows "Another upgrade in progress" but nothing is
 ps aux | grep -E "podman build|upgrade.sh" | grep -v grep   # Verify nothing is running
-rm -f ~/.zigbee-matter-manager/data/upgrade/lock            # Then clear
+sudo rm -f /opt/.zigbee-matter-manager/data/upgrade/lock    # Then clear
 
 # Reset failed systemd state after repeated build attempts
 sudo systemctl reset-failed zmm-upgrade.path zmm-upgrade.service
-
-# Manually trigger a rollback if the UI is unreachable
-sudo podman stop zigbee-matter-manager
-sudo podman rm zigbee-matter-manager
-sudo podman start zigbee-matter-manager-previous
-sudo podman rename zigbee-matter-manager-previous zigbee-matter-manager
 ```
 
-The UI also exposes a **Dismiss** button on failed-state banners and a
-**Force-clear lock** option when a 409 is returned, so most issues can be
-resolved without SSH.
+To go back to an earlier version, use **Roll back** in the ZMM Manager. If the
+Manager is unreachable too, follow
+[Manual recovery to a known-good version](docs/upgrades.md#manual-recovery-to-a-known-good-version).
+
+The UI also has a **Dismiss** button on failed-state banners, and offers
+**Clear lock** when a build is refused because another upgrade seems to be in
+progress, so most issues can be resolved without SSH.
 
 ### Telemetry database
 
@@ -1024,12 +1048,27 @@ The full set is also browsable in-app under the **Docs** tab.
 | [docs/remote_access.md](docs/remote_access.md) | Managed Cloudflare Tunnel |
 | [docs/notifications.md](docs/notifications.md) | Notifications, messages and web push |
 | [docs/air-conditioning.md](docs/air-conditioning.md) | Gree and Midea local-LAN AC control |
-| [docs/external-apis.md](docs/external-apis.md) | Settings → APIs — every integration at a glance; Blueair and HomeKit TVs in full |
+| [docs/external-apis.md](docs/external-apis.md) | Settings → API — every integration at a glance; Blueair and HomeKit TVs in full |
 | [docs/telemetry_database.md](docs/telemetry_database.md) | DuckDB stores — resilience, repair and recovery |
 | [docs/upgrades.md](docs/upgrades.md) | In-app upgrades, editor safety and local LLM containers |
 | [docs/mqtt-explorer.md](docs/mqtt-explorer.md) | MQTT Explorer — usage, filtering, architecture |
 | [docs/debugging.md](docs/debugging.md) | Packet capture, signal inspector, packet flow, alerts |
 | [docs/api_docs.md](docs/api_docs.md) | The in-app API explorer |
+| [docs/cameras.md](docs/cameras.md) | Cameras — live view, snapshots, motion and setup |
+| [docs/recordings.md](docs/recordings.md) | Camera footage and event clips |
+| [docs/vision.md](docs/vision.md) | Object detection for cameras |
+| [docs/house-mode-and-alarm.md](docs/house-mode-and-alarm.md) | House mode and the alarm |
+| [docs/wifi-devices.md](docs/wifi-devices.md) | Shelly and ESPHome devices |
+| [docs/hue-sync.md](docs/hue-sync.md) | Hue sync box, gradient strips and lights that follow music |
+| [docs/swarm-intelligence.md](docs/swarm-intelligence.md) | Suggested automations — capabilities, patterns, diagnostics |
+| [docs/logbook.md](docs/logbook.md) | The logbook of what happened and why |
+| [docs/location.md](docs/location.md) | The home's one position and what reads it |
+| [docs/backups.md](docs/backups.md) | Backup and restore |
+| [docs/mesh-health.md](docs/mesh-health.md) | Keeping battery devices on the mesh, and explaining one that went silent |
+| [docs/device-ops.md](docs/device-ops.md) | Maintenance actions, and what the device answered to each step |
+| [docs/endpoint-classification.md](docs/endpoint-classification.md) | How ZMM decides what an endpoint is for |
+| [docs/esp-serial.md](docs/esp-serial.md) | ESP32 speakers over USB — log, Wi-Fi, back up, flash and restore |
+| [docs/announcement.md](docs/announcement.md) | How devices are announced over MQTT |
 | [android/README.md](android/README.md) | Android companion app — channels, scopes, cert pinning |
 
 ---

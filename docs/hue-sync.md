@@ -30,7 +30,7 @@ has to stay, unless the lights are one Play gradient strip: then
 
 ## Setting it up
 
-1. **Settings → APIs → Add API → Hue Sync**, and switch **Enable** on.
+1. **Settings → API → Add API → Hue Sync**, and switch **Enable** on.
 2. **Find devices**, with the box switched on, or type its address.
 3. Press **Pair**. If the lights are syncing, stop that first. Then hold the button
    on the box for about 3 seconds, until its light blinks green, and let go.
@@ -114,7 +114,7 @@ lights are not covered.
      `sudo ufw allow from 192.168.1.60 to any port 2100 proto udp`
 
    Give the box a fixed address in the router, or the rule stops matching.
-2. With the Hue bridge plugged in, open **Settings → APIs → Hue Sync** and press **Save the way
+2. With the Hue bridge plugged in, open **Settings → API → Hue Sync** and press **Save the way
    back**, then the round button on the bridge. ZMM asks the bridge for a key of its own and
    signs in with it. The box won't be moved without it.
 3. Leave the Hue bridge plugged in and press **Move the box to ZMM**. A box that doesn't accept
@@ -315,7 +315,7 @@ still sends its colours to the bridge.
 2. In ZMM, open the network to new devices (Permit join).
 3. In the Hue app, delete the strip. That resets it, and it looks for a new network.
    If it doesn't appear in ZMM within a minute or two, switch it off at the wall for ten seconds.
-4. Open **Settings → APIs → Hue Sync**: the test is at the bottom.
+4. Open **Settings → API → Hue Sync**: the test is at the bottom.
 
 ### Moving it back
 

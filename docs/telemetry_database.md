@@ -19,8 +19,8 @@ know what the app is doing to your data. If you only remember one thing:
 
 | File | Holds | Retention |
 |---|---|---|
-| `data/telemetry.duckdb` | Device attribute history, packet stats, heating ticks, spectrum scans | 90 days |
-| `data/system_metrics.duckdb` | Host CPU, memory, disk, load | 90 days |
+| `data/telemetry.duckdb` | Device attribute history, packet stats, heating ticks, spectrum scans | 30 days |
+| `data/system_metrics.duckdb` | Host CPU, memory, disk, load | 30 days |
 | `data/octopus.duckdb` | Energy consumption and tariff rates | 400 days |
 
 They are separate files on purpose, and it is the single most important design
@@ -157,6 +157,21 @@ deliberately than wait for a restart.
 | Damage is confined to one table and you want to keep the file | `--in-place` |
 | Reclaim space from old quarantined files now | `--cleanup-quarantine` |
 
+The tool needs the image's DuckDB, and the app keeps the database open, so stop
+the app and run the tool in a throwaway container from the same image (use
+`latest-arm64` on an ARM host):
+
+```bash
+sudo systemctl stop zigbee-matter-manager
+sudo podman run --rm --security-opt label=disable \
+  -v /opt/.zigbee-matter-manager/data:/app/data \
+  localhost/zigbee-matter-manager:latest-amd64 \
+  python3 scripts/rebuild_telemetry_db.py
+sudo systemctl start zigbee-matter-manager
+```
+
+The commands below are what goes after the image name.
+
 ```bash
 # Inspect only. Opens the database READ-ONLY — cannot make anything worse.
 python3 scripts/rebuild_telemetry_db.py
@@ -174,7 +189,8 @@ python3 scripts/rebuild_telemetry_db.py --cleanup-quarantine --retention-days 1
 
 **Stop the app before `--install` or `--in-place`.** Both need write access, and
 swapping a file under a running process leaves it holding a deleted inode and
-writing into nowhere. The default inspect mode is safe at any time.
+writing into nowhere. The default inspect mode changes nothing, but it can't open
+a database the app has open either.
 
 ### How much survives?
 
@@ -312,8 +328,7 @@ Precedence, highest first:
 3. Otherwise → Python `executemany` fallback
 
 This allows reverting from Rust to Python without rebuilding the image: set
-`ZMM_TELEMETRY_BACKEND=python` in the systemd unit or container env and
-restart. The schema is identical between backends, so the existing
+`ZMM_TELEMETRY_BACKEND=python` in the container's environment and restart. The schema is identical between backends, so the existing
 `telemetry.duckdb` continues to work either way.
 
 ### Write-backend reconciliation
@@ -520,8 +535,9 @@ restart.
 | `device_states` | device attribute changes | on state change only |
 | `spectrum_scans` | channel energy levels | per background scan |
 
-Retention is configurable per table, defaulting to 7 days. Location:
-`./data/telemetry.duckdb`.
+Rows older than 30 days are pruned once a day. Location:
+`./data/telemetry.duckdb`, except `system_metrics`, which is in
+`./data/system_metrics.duckdb`.
 
 ### Why DuckDB over SQLite
 

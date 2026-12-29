@@ -295,6 +295,15 @@ is `{Zone Name} Occupancy`. Use it in automations exactly like you
 would a motion sensor — except this one doesn't go `VACANT` the moment
 you stop moving, which for most "lights on while I'm in the room" use
 cases is exactly what you want.
+
+---
+
+# Who is home
+
+Everything above is about rooms. This part is about people: the phone app and
+the web page report where each presence user is. Setting a phone up is in
+[the app's guide](../android/README.md).
+
 ## Implementation notes
 
 Extracted from `modules/presence_users.py` so the module itself stays terse.
@@ -384,7 +393,7 @@ meaningful answer.
 **Storage** is `data/places.yaml`. Coordinates of *places* are configuration and
 are persisted; coordinates of *people* are not, and that asymmetry is deliberate.
 
-The apiary UI (Settings → Presence → Apiary) confirms a location on a map rather
+The apiary UI (Drive → Apiary) confirms a location on a map rather
 than accepting typed coordinates: they are the one field a user cannot
 sanity-check by reading back, and a transposed digit puts the shops in another
 county with no symptom but an automation that never fires. See
@@ -402,10 +411,10 @@ the point.
 
 The fix endpoint is the hot path, called by the companion app every few minutes
 or on geofence transitions. To minimise attack surface, mobile tokens are issued
-with **only** `presence:write:<user_id>` and nothing else, so a leaked phone
-token can update one person's location and nothing more.
+with only `presence:read:<user_id>` and `presence:write:<user_id>`, so a leaked
+phone token can see and update one person's location and nothing more.
 
-One read rides on that token: `GET /api/places`, which the app needs to arm its
+One more read rides on that token: `GET /api/places`, which the app needs to arm its
 wake-up geofences. Places are household configuration, not anyone's position,
 so the list is readable with `presence:read` or any `presence:write` scope. The
 path table marks it authenticated-only and `routes/place_routes.py` makes the

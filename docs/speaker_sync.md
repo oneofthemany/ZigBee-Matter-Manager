@@ -1,7 +1,7 @@
 # Speaker Sync — synchronised multi-speaker casting without Google Home
 
 Play the same audio on several Google Cast speakers in sync (echo-free),
-using groups defined **in ZigBee Manager** instead of the Google Home app.
+using groups defined **in ZigBee Matter Manager** instead of the Google Home app.
 Sessions play either real media — anything ffmpeg can open, optionally through
 the server-side EQ — or a generated test signal, which is what the Sync Lab
 uses to measure and tune alignment. Both travel the same pipeline; the only
@@ -120,8 +120,7 @@ will still be a fifth of a second late in the air. The ±ms trim (positive =
 play later) covers it: tune once by ear, it stays valid.
 
 Because that latency is a property of the **hardware, not the unit**, a trim
-set on one device is also recorded against its model — `cast_type/model_name`,
-e.g. `cast/Nest Hub` — in `data/cast_sync_model_trims.json`. Any other device
+set on one device is also recorded against its model name (`Nest Hub`, say) in `data/cast_sync_model_trims.json`. Any other device
 of that model with no trim of its own inherits it, so adding a second display
 to a group does not mean measuring the same 200-odd milliseconds again. An
 explicit per-device trim in `data/cast_sync_trims.json` always wins, and a
@@ -146,7 +145,8 @@ move of its timeline; the monitor read the difference as error and hard-
 resynced audio that was already aligned.
 
 The mic calibrator sets both automatically when it can hear the speakers; by
-ear is the documented fallback (§10.4) and feeds the same model learning.
+ear is the fallback without a microphone (open-zone.md §10, limitation 4) and
+feeds the same model learning.
 
 ### Queues, expiring URLs, and what the displays show
 
@@ -176,11 +176,11 @@ that ends cleanly ends the session rather than silently repeating.
 
 **Artwork** rides on the Cast LOAD (`metadataType 3`, `images`, `thumb`), the
 same shape a single Cast player gets, so screened members show album art or a
-station logo instead of a bare title. It is set once, at launch: changing it
-later means re-loading, which restarts the device's buffering and would cost
-the zone its alignment. A queue therefore shows the *set* on the speakers,
-while `now_playing` in the status payload tracks the individual item for the
-app, where it is free.
+station logo instead of a bare title. On the default receiver it is set once,
+at launch: changing it later means re-loading, which restarts the device's
+buffering and would cost the zone its alignment. So what a screen shows for a
+queue depends on its receiver (open-zone.md §10, limitation 7), while
+`now_playing` in the status payload always tracks the individual item.
 
 ### Phones, tablets and browsers as receivers
 
@@ -201,8 +201,9 @@ again; *Forget* removes it, and it has to pair afresh to come back
 ### Device launch flow
 
 1. `CastPlayerProvider._get_cast()` connects to the device (pychromecast).
-2. The sync receiver app (`media.cast.sync.app_id`) is launched via the same
-   `_ensure_app` used by the lyrics receiver.
+2. With `media.cast.sync.app_id` set, the sync receiver app is launched via the
+   same `_ensure_app` used by the lyrics receiver. With it blank, the device is
+   LOADed on Cast's default receiver and the steps below don't apply.
 3. A `{type:"start", sid, load}` message goes out on the custom namespace
    `urn:x-cast:zmm.sync`, **re-sent every 2 s for up to 20 s**
    (`RECEIVER_CONNECT_MAX_S`) — the page may still be loading when the first
@@ -226,11 +227,11 @@ media:
     sync:
       enabled: false     # bring up the :8010 listener at boot
       http_port: 8010    # plain-HTTP listener (receiver page + WS)
-      app_id: ""         # Cast console App ID of the registered receiver
+      app_id: ""         # optional: App ID of the registered receiver; blank = default receiver
       resampler: rust    # rust | sinc | linear (open-zone.md §4.2)
       # (restart resume lives on the media root, not here:
       #  media.resume_after_restart / media.resume_max_age_s)
-      source_delay_s: 2.0    # how far behind the live edge a media session runs
+      source_delay_s: 4.0    # how far behind the live edge a media session runs
       ring_capacity_s: 20.0  # delay-line depth (§4.1) — size for the spread
 ```
 
@@ -264,12 +265,12 @@ Data files: `data/cast_sync_trims.json` (player_id → trim ms),
   Save & Restart, live status badge, and the one-time registration checklist
   with a copy-ready receiver URL. Saves only the `media.cast.sync` config
   slice (merged key-wise server-side, so it can't clobber other tabs).
-- **Media → Group** — now two sub-tabs:
-  - *WiiM multiroom*: the pre-existing native LinkPlay builder, unchanged.
-  - *OpenZone*: itself split in two — **Zones** (build and run) and
+- **Media** has three tabs: *Players*, *Groups* (each maker's own grouping, such
+  as WiiM multiroom) and *OpenZone*:
+  - *OpenZone* is itself split in two — **Zones** (build and run) and
     **Results** (the Sync Lab), because a page of charts under every control
     made both halves hard to read. Zones holds create/delete for named groups
-    of ≥ 2 Cast speakers, a **source picker** (sync test signal, favourite
+    of ≥ 2 Cast speakers or paired receivers, a **source picker** (sync test signal, favourite
     stations, recently played, the Tidal library, custom URL), session length,
     **Test/Play**, live per-member trim sliders, connection pills and stats
     (offset / RTT / late / resyncs), refreshed in place every 3 s so slider
@@ -348,6 +349,12 @@ Full steps also in `static/cast/README.md`.
 | `/api/media/sync/groups` | POST | `{name, members:[…], id?}` (id = update; the zone's `play` block is preserved) |
 | `/api/media/sync/groups/config` | POST | `{id, key?, custom_url?, loop?, media?, duration_s?, crossfade_s?}` — what the zone plays when started without a source. Replaces the block wholesale |
 | `/api/media/sync/groups/delete` | POST | `{id}` |
+| `/api/media/sync/calibrate` | POST | measure the running zone with the hub's microphone |
+| `/api/media/sync/align/start`, `/answer`, `/cancel` | POST | aligning two speakers by ear |
+| `/api/media/sync/policies` | GET | each speaker's lock and yield policy |
+| `/api/media/sync/policy` | POST | change one speaker's policy |
+| `/api/media/sync/receivers/pair`, `/forget` | POST | pair or forget a phone, tablet or browser receiver |
+| `/api/media/sync/sessions`, `/session`, `/history`, `/trend`, `/model` | GET | the Sync Lab's measurements |
 
 `/api/media/sync/start` also takes `use_saved: true` (with `group_id`), which
 fills `media`, `duration_s` and `crossfade_s` from the zone's own config.
@@ -503,8 +510,8 @@ gave up anyway, or a sync session whose members must be re-launched.
   group would need this pipeline on WiiM too).
 - Group volume isn't fanned out in the UI — use each speaker's own volume.
   (An automation targeting a zone does fan volume out across its members.)
-- A zone has no pause/resume/next/prev: the timeline is built server-side and
-  every device is chasing it, so there is nothing local to pause.
+- A zone has no pause/resume: the timeline is built server-side and every
+  device is chasing it, so there is nothing local to pause.
 - The receiver must stay reachable at the registered URL: changing
   `http_port` or the host IP means re-registering (or updating) the Cast
   console entry.
@@ -518,8 +525,8 @@ gave up anyway, or a sync session whose members must be re-launched.
 | `modules/media/sync_resample.py` | Variable-ratio resampler backends (Rust windowed sinc, numpy windowed sinc, linear) |
 | `static/cast/sync_receiver.html` | CAF receiver: back-to-back playback, DAC position reports, now-playing screen |
 | `routes/cast_sync_routes.py` | REST endpoints (main app) |
-| `static/js/speaker-sync.js` | Settings → Audio tab |
-| `static/js/media.js` | Group-builder sub-tabs (WiiM / Speaker sync), zone source picker |
+| `static/js/speaker-sync.js` | Settings → Audio → OpenZone |
+| `static/js/media.js` | Media tabs (Players / Groups / OpenZone), zone source picker |
 | `modules/media/service.py` | `start_zone()` — the one way a zone is started |
 | `modules/automation.py` | `_media_zone()` — media steps targeting `zone:<id>` |
 | `static/js/modal/automation.js` | Zone targets and the Play Zone action in the step editor |
@@ -528,7 +535,7 @@ gave up anyway, or a sync session whose members must be re-launched.
 ## Sync Lab (frontend)
 
 `static/js/sync-lab.js` renders per-session analysis of speaker-sync tests into
-`#syncLabHost` (Media → Group → OpenZone → Results), reading the group's own
+`#syncLabHost` (Media → OpenZone → Results), reading the group's own
 DuckDB via `/api/media/sync/{sessions,session,model,trend}`.
 
 What it shows:

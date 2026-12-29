@@ -33,10 +33,10 @@ The phone holds a **scoped bearer token**, not your password:
 | `presence:read:<user>` | fetch **its own** home lat/lon/radius to arm the geofence |
 | `presence:write:<user>` | report **its own** fixes |
 
-That token can do nothing else — it cannot read other users' locations, list the
-household, or touch a single device. Revoke it per-phone in
-**Settings → Auth → Tokens** (issue it with a label like "Sean's Pixel" and the
-device id the app shows you).
+It can also read what any signed-in user can, such as the household's places and
+fuel prices. It cannot read other users' locations, list the household, or touch a single device. Revoke it per-phone in
+**Settings → User Accounts → Admin Auth → Tokens** (issue it with a label like
+"Alex's phone" and the device id the app shows you).
 
 Do NOT give the phone the unscoped `presence:read` — that means "read *every*
 user's location", which is exactly what you don't want on a device you can lose.
@@ -94,9 +94,10 @@ why it fails loudly instead of recovering silently.
 
 ## Setup
 
-1. **Hub:** create the presence user — Settings → Auth → Users → edit your user →
-   tick **Mobile presence**. Then set home lat/lon and radius in the Presence tab.
-2. **Hub:** Settings → Auth → Tokens → new token for that user, scopes
+1. **Hub:** create the presence user — Settings → User Accounts → Admin Auth → Users →
+   edit your user → tick **Mobile presence**. Then set home lat/lon and radius under
+   Settings → User Accounts → Presence.
+2. **Hub:** Settings → User Accounts → Admin Auth → Tokens → new token for that user, scopes
    `presence:read:<user>` and `presence:write:<user>`. Copy it once — it is shown
    once.
 3. **Phone:** open the app, enter hub URL + user id + token, press **Pair**.

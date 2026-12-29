@@ -14,7 +14,7 @@ wrap.
 Both libraries are optional dependencies: the module degrades to reporting
 "library not installed" rather than breaking the app.
 
-Units are discovered, bound and removed in **Settings → APIs → Air Con**, and
+Units are discovered, bound and removed in **Settings → API → Air Con**, and
 controlled from the device list's **Manage** button.
 
 ## Config

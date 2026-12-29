@@ -2,22 +2,22 @@
 
 ## Overview
 
-ZigBee Manager optionally supports **Matter** devices alongside Zigbee, presenting a unified device list across both protocols. Matter devices are controlled via [python-matter-server](https://github.com/home-assistant-libs/python-matter-server), which runs as a managed subprocess within the application — no Docker or external services required.
+ZigBee Matter Manager supports **Matter** devices alongside Zigbee, in one device list. Matter devices are controlled via [python-matter-server](https://github.com/home-assistant-libs/python-matter-server), which ZMM runs as a managed subprocess inside its own container. It is part of the image: there is nothing extra to install.
 
 ### How It Works
 
 ```
-ZigBee Manager (single systemd service)
+ZigBee Matter Manager (one container)
 ├── FastAPI / WebSocket UI          (port 8000)
-├── ZigbeeService                   (zigpy/bellows → /dev/ttyACM0)
+├── ZigbeeService                   (zigpy → the Zigbee coordinator)
 │   └── Zigbee mesh devices
-├── EmbeddedMatterServer            (managed subprocess)
+├── MatterServerManager             (managed subprocess)
 │   └── python-matter-server        (CHIP SDK, port 5580)
 └── MatterBridge                    (ws://localhost:5580/ws)
-    └── WiFi Matter devices
+    └── WiFi and Thread Matter devices
 ```
 
-The **EmbeddedMatterServer** module spawns `python-matter-server` as a child process, monitors its health, streams its logs into the application logger, and auto-restarts on crash (up to 5 times with backoff). The **MatterBridge** connects to its WebSocket API, translates Matter nodes into the same device format as Zigbee devices, and feeds them through the same event pipeline (WebSocket updates, MQTT discovery, automation engine).
+**MatterServerManager** spawns `python-matter-server` as a child process, monitors its health, streams its logs into the application logger, and restarts it on a crash (up to 5 times, waiting longer each time). **MatterBridge** connects to its WebSocket API, translates Matter nodes into the same device format as Zigbee devices, and feeds them through the same event pipeline (WebSocket updates, MQTT discovery, automation engine).
 
 ### What's Supported
 
@@ -29,49 +29,24 @@ The **EmbeddedMatterServer** module spawns `python-matter-server` as a child pro
 | Color control         | ✅     | ✅     | Color temp (mireds/Kelvin)                 |
 | Sensors               | ✅     | ✅     | Temperature, humidity, occupancy, contact  |
 | Removal               | ✅     | ✅     | Routed by prefix                           |
-| Rename                | ✅     | ✅     | Shared `names.json`                        |
+| Rename                | ✅     | ✅     | Routed by prefix                           |
 | Automations           | ✅     | ✅     | Cross-protocol triggers work               |
 | MQTT / HA Discovery   | ✅     | ✅     | Same patterns                              |
 | WebSocket updates     | ✅     | ✅     | Same event pipeline                        |
-| Mesh topology         | ✅     | ❌     | Thread mesh via OTBR (future)              |
+| Mesh topology         | ✅     | —      | Thread has its own view: **Settings → Network → Thread** |
 | Groups                | ✅     | ❌     | Zigbee native only                         |
-| Debug packets         | ✅     | ❌     | ZCL-level only                             |
 | Bindings / Clusters   | ✅     | ❌     | Hidden for Matter devices                  |
 | Touchlink             | ✅     | ❌     | Zigbee-only                                |
 
-### Zero Overhead When Disabled
+### When Disabled
 
-If `matter.enabled` is not set to `true` in `config.yaml`, no Matter code runs at all — no imports, no subprocess, no connections. All Zigbee functionality remains unchanged.
+If `matter.enabled` is not `true` in `config.yaml`, the Matter server and the bridge are not started. Zigbee is unaffected.
 
 ---
 
-## Installation
+## Turning it on
 
-### 1. Install the SDK
-
-```bash
-source /path/to/your/venv/bin/activate
-pip install "python-matter-server[server]" --break-system-packages
-```
-
-Pre-built wheels are available for Linux **amd64** and **aarch64** (covers Rock 5B, Raspberry Pi 4/5). Python 3.11+ is required for the latest release.
-
-### 2. Create the CHIP Data Directory
-
-The CHIP SDK has a hardcoded `/data` path for its internal config files (separate from `--storage-path`):
-
-```bash
-sudo mkdir -p /data
-sudo chown $(whoami):$(whoami) /data
-```
-
-Or symlink it to your application data:
-
-```bash
-sudo ln -s /opt/zigbee_manager/data/matter /data
-```
-
-### 3. Enable in config.yaml
+The `config.yaml` that ships with ZMM has Matter on. If yours is off, set it in `config.yaml` (the **Editor** tab, or `/opt/.zigbee-matter-manager/config/config.yaml` on the host):
 
 ```yaml
 matter:
@@ -80,19 +55,18 @@ matter:
   storage_path: ./data/matter
 ```
 
-### 4. Restart the Service
+Then restart ZMM:
 
 ```bash
-sudo systemctl restart zigbee-manager
+sudo systemctl restart zigbee-matter-manager
 ```
 
-You should see in the logs:
+The log shows:
 
 ```
 ✅ Matter server started (PID xxxxx) on port 5580
 [matter-server] CHIP Controller Stack initialized.
 [matter-server] Matter Server successfully initialized.
-✅ Reconnected to Matter server: ws://localhost:5580/ws
 ```
 
 ---
@@ -101,24 +75,15 @@ You should see in the logs:
 
 ```yaml
 matter:
-  enabled: true                    # Start embedded server (default: false)
+  enabled: true                    # Start the Matter server and bridge
   port: 5580                       # WebSocket port (default: 5580)
   storage_path: ./data/matter      # Fabric/node persistence
-  vendor_id: 0xFFF1                # Matter vendor ID (default: 0xFFF1)
-  fabric_id: 1                     # Fabric ID (default: 1)
   bluetooth_adapter: 0             # BLE adapter index for commissioning (optional)
-  log_level: info                  # Server log level: debug, info, warning, error
 ```
 
-### External Server Mode
+The `ZMM_MATTER_PORT` environment variable, which `build.sh` sets for host networking, overrides `port`.
 
-If you prefer running python-matter-server separately (Docker, standalone), disable the embedded server and point the bridge at the external URL:
-
-```yaml
-matter:
-  enabled: false
-  server_url: ws://192.168.1.100:5580/ws
-```
+ZMM always runs its own Matter server; it doesn't connect to one running elsewhere.
 
 ---
 
@@ -133,26 +98,30 @@ matter:
 
 ### Via the API
 
+The API needs a token ([auth.md](auth.md)). `-k` accepts the hub's self-signed certificate.
+
 ```bash
 # Commission with setup code
-curl -X POST http://localhost:8000/api/matter/commission \
+curl -k -X POST https://localhost:8000/api/matter/commission \
+  -H "Authorization: Bearer $ZMM_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"code": "MT:Y.ABCDEFG123456789"}'
 
 # Remove a Matter node
-curl -X POST http://localhost:8000/api/matter/remove \
+curl -k -X POST https://localhost:8000/api/matter/remove \
+  -H "Authorization: Bearer $ZMM_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"node_id": 1}'
 
 # Check server + bridge status
-curl http://localhost:8000/api/matter/status
+curl -k -H "Authorization: Bearer $ZMM_TOKEN" https://localhost:8000/api/matter/status
 ```
 
 ### Commissioning Requirements
 
 - **WiFi devices:** Must be on the same network as the server. IPv6 must be enabled.
 - **BLE commissioning:** Requires a Bluetooth adapter on the host. Set `bluetooth_adapter: 0` in config.
-- **Thread devices:** Require an OpenThread Border Router (OTBR). Not covered here — see the [Thread / MultiPAN](#thread--multipan-future) section.
+- **Thread devices:** Require a Thread network. ZMM can run one from a MultiPAN coordinator: see [Thread](#thread).
 
 ---
 
@@ -182,21 +151,21 @@ This applies to all operations: commands, removal, rename, and automation action
 
 ## Architecture
 
-### Module: `modules/matter_server.py` — EmbeddedMatterServer
+### Module: `modules/matter_server.py` — MatterServerManager
 
 Manages python-matter-server as a child process:
 
 - Spawns via `asyncio.create_subprocess_exec`
 - Streams stdout/stderr to the application logger (prefixed `[matter-server]`)
-- Auto-restarts on crash with exponential backoff (5s → 10s → 15s → 20s → 30s, max 5 attempts)
+- Restarts on a crash after 5, 10, 15, 20 and 25 s, then gives up (max 5 attempts)
 - Graceful shutdown: SIGTERM → 10s timeout → SIGKILL
-- Process group isolation via `os.setpgrp` (child dies with parent)
+- Runs in its own process group (`os.setpgrp`), so it can be stopped as a whole
 
 ### Module: `modules/matter_bridge.py` — MatterBridge
 
 WebSocket client to python-matter-server:
 
-- Reconnects with exponential backoff (5s → 60s cap)
+- Reconnects with exponential backoff (capped at 60s)
 - Translates Matter node attributes to unified device state dicts
 - Publishes MQTT discovery and state updates using the same patterns as Zigbee
 - Fires WebSocket events through the shared `broadcast_event()` pipeline
@@ -232,47 +201,39 @@ Verify IPv6 is working:
 ip -6 addr show
 # Should show a link-local address (fe80::...)
 
-# Check mDNS resolution
-avahi-resolve -n _matter._tcp.local
+# Check mDNS (needs avahi's tools on the host)
+avahi-browse -rt _matter._tcp
 ```
 
 ---
 
 ## Troubleshooting
 
-### Server won't start: "CHIP handle has not been initialized!"
-
-The CHIP SDK requires its own process — it cannot share the main thread with uvicorn. This is why the embedded server runs as a subprocess. If you see this error, the old in-process approach is still in use. Ensure `modules/matter_server.py` uses the subprocess-based `EmbeddedMatterServer`.
-
-### Server crashes: "Failed to create temp file /data/chip_factory.ini"
-
-The CHIP SDK writes config files to `/data`. Create the directory:
-
-```bash
-sudo mkdir -p /data
-sudo chown $(whoami):$(whoami) /data
-```
-
 ### Bridge can't connect: "Connect call failed ('127.0.0.1', 5580)"
 
 The server hasn't finished initialising. Check:
 
 1. Logs for `[matter-server]` lines — is the server starting at all?
-2. The server takes ~3-5 seconds to initialise (fetches PAA certs, vendor info)
-3. The bridge auto-reconnects — it should connect within 5–60 seconds
+2. It fetches certificates and vendor information as it starts, which can take a while
+3. The bridge reconnects by itself, at least once a minute
 
 ### Server exits with code -6
 
 SIGABRT from the CHIP SDK. Common causes:
 
-- `/data` directory missing or wrong permissions
 - Another instance already running on port 5580
-- Corrupted chip state files — try: `rm -rf /data/chip_*.ini && rm -rf ./data/matter/*`
+- Corrupted chip state files. Clear them and restart ZMM:
+
+  ```bash
+  sudo podman exec zigbee-matter-manager sh -c 'rm -f /data/chip_*.ini'
+  ```
+
+Don't delete `data/matter`: it holds the fabric, and without it every Matter device has to be commissioned again.
 
 ### Commissioning fails
 
 - **WiFi devices:** Ensure device is in pairing mode and on the same network
-- **BLE:** Ensure `bluetooth_adapter: 0` is set and the adapter is available (`hciconfig`)
+- **BLE:** Ensure `bluetooth_adapter: 0` is set and the adapter is available (`GET /api/matter/ble-check`)
 - **Setup code:** Must match exactly — QR code format `MT:...` or numeric PIN
 
 ### Log Inspection
@@ -281,13 +242,10 @@ Matter server logs are prefixed and routed through the application logger:
 
 ```bash
 # All Matter-related logs
-grep "matter" /opt/zigbee_manager/logs/zigbee.log
+grep "matter" /opt/.zigbee-matter-manager/logs/zigbee.log
 
 # Just the server subprocess output
-grep "\[matter-server\]" /opt/zigbee_manager/logs/zigbee.log
-
-# Bridge connection status
-grep "matter_bridge" /opt/zigbee_manager/logs/zigbee.log
+grep "\[matter-server\]" /opt/.zigbee-matter-manager/logs/zigbee.log
 ```
 
 ---
@@ -297,6 +255,7 @@ grep "matter_bridge" /opt/zigbee_manager/logs/zigbee.log
 | Endpoint                      | Method | Description                          |
 |:------------------------------|:-------|:-------------------------------------|
 | `/api/matter/status`          | GET    | Server + bridge status               |
+| `/api/matter/ble-check`       | GET    | Is Bluetooth available for commissioning |
 | `/api/matter/commission`      | POST   | Commission device `{"code": "..."}` |
 | `/api/matter/remove`          | POST   | Remove node `{"node_id": N}`        |
 | `/api/devices`                | GET    | Merged Zigbee + Matter device list   |
@@ -304,25 +263,21 @@ grep "matter_bridge" /opt/zigbee_manager/logs/zigbee.log
 | `/api/device/remove`          | POST   | Same body shape and routing          |
 | `/api/device/rename`          | POST   | Same body shape and routing          |
 
+`/routes` on the hub lists the rest: node attributes, device definitions and the Thread border router.
+
 ---
 
-## Thread / MultiPAN (Future)
+## Thread
 
-Matter-over-Thread devices require an **OpenThread Border Router** (OTBR) to translate between Thread mesh and IPv6. This is a separate layer:
+Matter-over-Thread devices need an **OpenThread Border Router** (OTBR) between the Thread mesh and your network. ZMM includes one. It runs when the coordinator has MultiPAN RCP firmware, which lets a single radio serve Zigbee and Thread:
 
 ```
-/dev/ttyACM0 → MultiPAN (cpcd) → zigbeed → Zigbee devices
-                                → ot-ctl  → Thread devices → OTBR → Matter
+coordinator → cpcd ─┬→ zigbeed    → Zigbee devices
+                    └→ otbr-agent → Thread devices → Matter
 ```
 
-Full MultiPAN support (sharing a single radio for both Zigbee and Thread) requires:
+Form and manage the Thread network in **Settings → Network → Thread**. Firmware, detection and troubleshooting are in [multipan.md](multipan.md).
 
-1. Silicon Labs MultiPAN RCP firmware on the coordinator
-2. `cpcd` (CPC daemon) for radio multiplexing
-3. `zigbeed` replacing direct bellows access
-4. OTBR container for Thread border routing
-
-This is planned for future development. Currently, Matter-over-WiFi works without any additional hardware.
 ## Device definitions
 
 `modules/matter_definitions.py` provides a JSON-driven mapping framework for

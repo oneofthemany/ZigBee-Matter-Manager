@@ -1,6 +1,6 @@
 # Onboarding Unsupported Devices
 
-ZigBee Manager can now onboard devices that don't have dedicated cluster handlers. When a device joins the network with clusters that aren't in the handler registry, the system automatically attaches a **GenericClusterHandler** that captures all attribute reports and commands — nothing is silently dropped.
+ZigBee Matter Manager can onboard devices that don't have dedicated cluster handlers. When a device joins the network with clusters that aren't in the handler registry, the system automatically attaches a **GenericClusterHandler** that captures all attribute reports and commands — nothing is silently dropped.
 
 You can then map raw values to friendly names through the UI, and optionally promote those mappings to a model profile so all devices of the same type get the same treatment automatically.
 

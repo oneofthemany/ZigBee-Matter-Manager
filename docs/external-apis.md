@@ -1,6 +1,6 @@
 # External APIs
 
-Everything under **Settings → APIs** in one place: what each integration
+Everything under **Settings → API** in one place: what each integration
 talks to, what it needs from you, where its secrets live, and where to read
 more. Integrations with a deep design document link to it; Blueair and
 HomeKit are documented in full here.
@@ -124,7 +124,7 @@ A HomeKit accessory belongs to one home. To pair it with ZMM it must be
 app, remove it there first. Once ZMM has paired it, the Home app cannot add it
 until ZMM unpairs.
 
-1. Settings → APIs → **HomeKit** → enable.
+1. Settings → API → **HomeKit** → enable.
 2. **Scan network.** TVs on the same network are listed as *Pair*, *Paired
    here* or *Paired elsewhere*.
 3. **Pair.** The TV shows an 8-digit code.

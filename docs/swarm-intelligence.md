@@ -369,7 +369,7 @@ Confidence bands at ≥7 (high) and ≥4 (medium).
 Two details carry most of the quality:
 
 - **Affinity outweighs proximity.** Weighting them equally let "battery low →
-  message Charlie" tie with "presence → hallway light".
+  message Sam" tie with "presence → hallway light".
 - **Device class contributes tags.** `on_off` is generic switching on a plug and
   lighting on a bulb; the capability alone cannot know which. Without
   `DEVICE_CLASS_TAGS`, "set brightness" outranked "turn on" on a light, because
@@ -412,10 +412,10 @@ Radar Sensor - Hallway — 65 possible wirings
   [high] When Hallway gets dark, turn on Light - Hallway
   [high] When Hallway becomes empty, turn off Light - Hallway
 
-Sean — 39 possible wirings
-  [high] When Sean arrives home, open Front Door Lock
-  [high] When Sean arrives home, unlock Front Door Lock
-  [high] When Sean leaves home, lock Front Door Lock
+Alex — 39 possible wirings
+  [high] When Alex arrives home, open Front Door Lock
+  [high] When Alex arrives home, unlock Front Door Lock
+  [high] When Alex leaves home, lock Front Door Lock
 ```
 
 None of those combinations is written down anywhere. They fall out of the
@@ -489,7 +489,7 @@ When somebody is due home within the warm-up time and the house is below 18.0,
     set Lounge TRV to 21.0
 
 When the house rises above 24.0 and it is cooler outside than in,
-    message Sean
+    message Alex
 ```
 
 `preheat_now_for_arrival` compares each away person's travel time against the
@@ -915,7 +915,7 @@ in the room knows. The `offer` step exists for that.
 ```json
 {
   "type": "offer",
-  "to_user": "sean",
+  "to_user": "alex",
   "message": "It is warmer inside than out. Cool the house down?",
   "expires_in": 3600,
   "accept_steps": [
@@ -972,7 +972,7 @@ The shipped `ac_offer_when_cooler_outside` produces:
 
 ```
 When the house rises above 24.0 and it is cooler outside than in,
-    ask Sean first, and only then turn on the Lounge Plug
+    ask Alex first, and only then turn on the Lounge Plug
 ```
 
 ### In the builder

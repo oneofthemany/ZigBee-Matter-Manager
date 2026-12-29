@@ -12,7 +12,7 @@ ZMM's authentication system supports:
 
 ### Enabling it for yourself
 
-1. Sign in to ZMM and go to **Settings → My Account**.
+1. Sign in to ZMM and go to **Settings → User Accounts → My Account**.
 2. Click **Enable Two-factor Authentication**.
 3. Scan the QR code with your authenticator app:
     - Google Authenticator
@@ -34,11 +34,12 @@ in for a TOTP code exactly once — useful if your phone is dead, lost, or
 out of sync.
 
 If you've used most of them, regenerate a fresh set from **Settings →
-My Account → Regenerate recovery codes**. The previous set is invalidated.
+User Accounts → My Account → Regenerate recovery codes**. The previous set is
+invalidated.
 
 ### Disabling MFA
 
-From **Settings → My Account → Disable 2FA**. You'll be asked for your
+From **Settings → User Accounts → My Account → Disable 2FA**. You'll be asked for your
 password again as a confirmation. Recovery codes are wiped at the same
 time.
 
@@ -47,14 +48,15 @@ time.
 You'll need shell access to the host:
 
 ```bash
-podman exec -it zigbee-matter-manager python3 /app/auth_recover.py disable-mfa <your-username>
+sudo podman exec -it zigbee-matter-manager python3 /app/auth_recover.py disable-mfa <your-username>
+sudo systemctl restart zigbee-matter-manager
 ```
 
 Then log in with your password and re-enrol. `auth_recover.py` also resets
-passwords and creates a rescue admin — see auth.md §Locked out.
+passwords and creates a rescue admin — see [auth.md](auth.md#locked-out).
 
-If you're not the only admin, ask another admin to:
-**Settings → Users → \[your account\] → Edit → Disable MFA**.
+If you're not the only admin, another admin can do it without shell access,
+through the API: `POST /api/auth/users/<your-username>/disable-mfa`.
 
 ## Brute-force protection
 
@@ -83,7 +85,8 @@ against every account.
 ### Admin unlock
 
 If a household member legitimately gets locked out, an admin can clear
-their lockout from **Settings → Users → Admin → Locked accounts**.
+their lockout through the API: `GET /api/auth/lockouts` lists the locked
+accounts and `POST /api/auth/lockouts/<username>/unlock` frees one.
 
 ## LAN-only accounts
 
@@ -138,8 +141,8 @@ ZMM will then read the real client IP from `CF-Connecting-IP` headers
 cloudflared process).
 
 ZMM can also run the tunnel for you — see the
-[Remote Access guide](remote_access.md) (Settings → Security →
-Remote Access in the UI). The managed tunnel enables the header trust
+[Remote Access guide](remote_access.md) (Settings → Remote Access in
+the UI). The managed tunnel enables the header trust
 above automatically.
 
 ### Other reverse proxies (nginx, Caddy, Traefik)
@@ -158,7 +161,7 @@ Make sure your proxy sets `X-Forwarded-For` correctly. nginx example:
 
 ```nginx
 location / {
-    proxy_pass http://zmm:8000;
+    proxy_pass https://zmm:8000;   # nginx doesn't verify the self-signed certificate by default
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header Host $host;
@@ -213,16 +216,17 @@ the LAN.
 Watch for these log lines (`WARNING` level):
 
 ```
-[bruteforce] sean locked for 60s after 3 failures
+[bruteforce] alex locked for 60s after 3 failures
 [bruteforce] IP 203.0.113.99 rate-limited
 [network] kid attempted login from non-LAN (8.8.8.8) but holds network:lan_only
 [network] CF-Connecting-IP from untrusted peer 203.0.113.66 — ignoring
-[mfa] sean used a recovery code (9 remaining)
+[mfa] alex used a recovery code (9 remaining)
 ```
 
 The last one in particular — recovery code usage — is worth noticing.
 If you see it and you didn't expect it, change your password and
 regenerate recovery codes immediately.
+
 ## Self-signed certificate bootstrap
 
 `modules/ssl_bootstrap.py` is the single source of truth for generating the

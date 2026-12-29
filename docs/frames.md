@@ -163,6 +163,7 @@ tab left every other device out of it, and a frame full of cells with no state.
 | `POST /api/frames` | create or update a saved frame |
 | `DELETE /api/frames/{frame_id}` | delete a saved frame |
 | `GET /api/frames/{frame_id}` | render a saved frame |
+| `GET`, `POST /api/frames/hidden` | read or change which cells are hidden |
 
 Query params on `auto`: `split=chamber|type` to group by room or device type,
 `chambers=a,b` to restrict to chambers, `kinds=light,switch` to restrict to cell
@@ -187,6 +188,7 @@ Zigbee and Wi-Fi devices only: AC units, media players and heating are not cells
 | `POST /api/chambers` | create or update a chamber |
 | `DELETE /api/chambers/{chamber_id}` | remove a Frames-owned chamber |
 | `GET /api/chambers/assignments` | `{ieee: chamber_id}` |
+| `POST /api/chambers/merge` | merge one chamber into another |
 | `POST /api/chambers/assign` | assign one device |
 | `POST /api/chambers/assign/bulk` | assign many at once |
 

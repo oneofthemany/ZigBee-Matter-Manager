@@ -465,12 +465,11 @@ The original implementation used `-t 15`, which caused SIGKILL escalation. SIGKI
 
 ### Step C — run_container.sh
 
-This script holds the canonical run arguments — caps, sysctls, devices, volumes. It must stay synchronised with `build.sh`'s `run_container()` function. Currently this is a manual sync; a future improvement is to refactor `build.sh` to expose `run_container` as a sourceable function.
+This script sources `build.sh` and calls its `run_container()` function with the image tag it is given, so an install and an upgrade start the container the same way.
 
 The run args include:
-- `--network=slirp4netns` (rootless networking)
-- `--cap-add=NET_ADMIN,NET_RAW,SYS_ADMIN` (for OTBR and netfilter)
-- `--sysctl net.ipv6.conf.all.forwarding=1` (Thread border routing)
+- the `zmm` pod on the host network (podman), or `--network=slirp4netns` with published ports and `--sysctl net.ipv6.conf.all.forwarding=1` (a standalone container). In the pod the forwarding sysctls are set on the host
+- `--cap-add=NET_ADMIN`, `NET_RAW` and `SYS_ADMIN` (for OTBR and netfilter)
 - `--device /dev/net/tun` (OTBR tun interface)
 - `--device /dev/serial/by-id/...` or `/dev/ttyACM0` / `/dev/ttyUSB0` (Zigbee dongle from `config.yaml`)
 - `--device /dev/hci0` (Bluetooth, conditional on existence)
@@ -490,7 +489,7 @@ This means the user sees the actual Python startup error (or OOM kill, or import
 
 ### Step E — health check
 
-Polls `/api/system/health` from the host, up to `ZMM_HEALTH_TIMEOUT` seconds total (default **300**), and requires **two consecutive passes** before calling it healthy. Both `https://127.0.0.1:8000/api/system/health` and `http://127.0.0.1:8000/api/system/health` are tried — the URL is determined from `web.ssl.enabled` in `config.yaml`. The endpoint returns 200 as soon as the FastAPI app is listening, even before bring-up finishes; `bringup` in the body reports the real phase. This is intentional: full readiness can take 30+ seconds with 40+ devices.
+Polls `/api/system/health` from the host, up to `ZMM_HEALTH_TIMEOUT` seconds total (default **300**), and requires **two consecutive passes** before calling it healthy. Both `https://127.0.0.1:8000/api/system/health` and `http://127.0.0.1:8000/api/system/health` are tried. The endpoint returns 200 as soon as the FastAPI app is listening, even before bring-up finishes; `bringup` in the body reports the real phase. This is intentional: full readiness can take 30+ seconds with 40+ devices.
 
 The probe also compares the `version` in the response against the target, so a swap that silently left the *old* image running is caught rather than passed.
 
@@ -504,7 +503,7 @@ If either the health check or the soak fails, rollback is automatic — no user 
 
 Health check (`ZMM_HEALTH_TIMEOUT`, 300 s) **plus** stability soak (`ZMM_STABILITY_SOAK`, 180 s) means the app is under observation for up to **480 s — eight minutes** — after a swap, and for that whole window `status.json` reads `state: "swapping"`. The guard blocks on that state, so it covers the soak as well as the health check; the timer only drives the countdown shown to the user.
 
-A deliberate restart inside that window is indistinguishable from a crash. The watcher sees the app stop answering, concludes the new release is bad, and rolls back a version that was actually fine. This is not hypothetical — it is exactly what happens if you upgrade and then use **Settings → Save & Restart** a minute later.
+A deliberate restart inside that window is indistinguishable from a crash. The watcher sees the app stop answering, concludes the new release is bad, and rolls back a version that was actually fine. This is not hypothetical — it is exactly what happens if you upgrade and then press **Save & Restart** in Settings a minute later.
 
 `modules/restart_guard.py` closes that hole. It is the single place that answers "may the app restart itself right now?", and every restart entry point asks it first:
 
@@ -544,19 +543,17 @@ The UI half (`static/js/restart-guard.js`) disables anything marked `data-restar
 Two paths trigger rollback:
 
 1. **Automatic** — the swap script catches a failure (run failed, health failed) and immediately swaps back.
-2. **Manual** — the user clicks "Rollback to v1.3.1" in the UI.
+2. **Manual** — the user clicks **Roll back** in the ZMM Manager.
 
-Both paths use the same primitive: rename the failed/current container out of the way, rename the previous container back, start it.
+The automatic path still has the old container: it removes the failed one, renames `-previous` back and starts it.
 
-```bash
-# Manual rollback (do_rollback)
-podman stop -t 45 zigbee-matter-manager
-podman rename zigbee-matter-manager zigbee-matter-manager-failed-${timestamp}
-podman start zigbee-matter-manager-previous   # OR re-run from previous_image_tag
-podman rename zigbee-matter-manager-previous zigbee-matter-manager
-```
+The manual path starts a new container from the previous version's image, which it reads from `version.json`:
 
-The `-failed-${timestamp}` rename preserves the broken container for forensics — you can `podman logs` it to debug what went wrong, then `podman rm -f` it when done.
+1. Stop the current container and rename it `zigbee-matter-manager-failed-${timestamp}`.
+2. Run `run_container.sh` with the previous image.
+3. Remove the `-failed-` container once the previous version is running.
+
+To keep the evidence from a version that misbehaved, save its log before rolling back: `sudo podman logs zigbee-matter-manager > zmm.log 2>&1`.
 
 ### Automatic rollback never cuts a shutdown short
 
@@ -580,10 +577,8 @@ above handles it.
 ### What's retained for rollback
 
 After every successful upgrade:
-- `zigbee-matter-manager-previous` — the stopped previous container, ready to start instantly
-- The previous version's image tag (`zigbee-matter-manager:1.3.1-amd64`)
-
-Both are cleared on the *next* successful upgrade or by a manual `podman rm` / `gc` action. The retention policy keeps only the configured number of old images (default 2); the previous container itself is always retained as a single instance.
+- The previous version's image (`zigbee-matter-manager:1.3.1-amd64`), which is what **Roll back** uses. The configured number of old images is kept (default 2); **Prune old images** in the Manager clears the rest.
+- On a standalone container (Docker), also `zigbee-matter-manager-previous`, the stopped previous container, until the next upgrade. In the pod it is removed.
 
 ### What rollback does NOT restore
 
@@ -654,7 +649,7 @@ The default targeted policy:
 - `init_t` (systemd) cannot execute files labelled `admin_home_t` (`/root/`) or `user_home_t` (`~/`)
 - `init_t` CAN execute files labelled `usr_t` (`/opt/`, `/usr/local/`)
 
-If you place `upgrade.sh` under `/opt/.zigbee-matter-manager/scripts/` and reference it from a systemd unit, you'll see this in the audit log:
+If you place `upgrade.sh` under a home directory and reference it from a systemd unit, you'll see this in the audit log:
 
 ```
 type=AVC: avc: denied { execute } for pid=1633047 comm="(grade.sh)"
@@ -664,27 +659,7 @@ type=AVC: avc: denied { execute } for pid=1633047 comm="(grade.sh)"
   tclass=file permissive=0
 ```
 
-The fix is to put scripts under `/opt/zigbee-matter-manager/scripts/`, which is the FHS-standard location for add-on application packages and gets `usr_t` from the default policy. State files (lock, status, build.log) can stay in `~/.zigbee-matter-manager/` — SELinux only blocks *execution*, not read/write.
-
-The `install_watcher.sh` script handles all of this:
-
-```bash
-SCRIPTS_DIR="${ZMM_SCRIPTS_DIR:-/opt/zigbee-matter-manager/scripts/}"
-
-if [[ ! -d "$SCRIPTS_DIR" ]]; then
-    if [[ "$(id -u)" -eq 0 ]]; then
-        mkdir -p "$SCRIPTS_DIR"
-    else
-        sudo mkdir -p "$SCRIPTS_DIR"
-        sudo chown "$USER:$USER" "$SCRIPTS_DIR"
-    fi
-fi
-
-# Belt-and-braces relabel
-if command -v restorecon >/dev/null 2>&1 && [[ -e /sys/fs/selinux/enforce ]]; then
-    sudo restorecon -R "$SCRIPTS_DIR" >/dev/null 2>&1
-fi
-```
+So the scripts live under `/opt/.zigbee-matter-manager/scripts/`, which gets `usr_t` from the default policy. `install_watcher.sh` puts them there and runs `restorecon` on the folder.
 
 On non-SELinux systems (Ubuntu, Debian default), `restorecon` is a no-op and nothing changes.
 
@@ -718,8 +693,10 @@ The polling fallback is a simple `while true; do [[ -f trigger ]] && bash upgrad
 
 ## Supervisor unit (the one that runs the container)
 
-The container itself is run as a system-managed service. A typical unit at
-`/etc/systemd/system/zigbee-matter-manager.service` looks like:
+The container itself is run as a system-managed service. On podman the unit is a
+oneshot that starts and stops the `zmm` pod (`podman pod start zmm`). On a
+standalone container, `/etc/systemd/system/zigbee-matter-manager.service` looks
+like:
 
 ```ini
 [Unit]
@@ -783,34 +760,34 @@ A non-exhaustive list of failure modes, with diagnostic and recovery steps. Each
 **Recovery:**
 ```bash
 sudo systemctl reset-failed zmm-upgrade.path zmm-upgrade.service
-rm -f ~/.zigbee-matter-manager/data/upgrade/trigger
-rm -f ~/.zigbee-matter-manager/data/upgrade/lock
+sudo rm -f /opt/.zigbee-matter-manager/data/upgrade/trigger
+sudo rm -f /opt/.zigbee-matter-manager/data/upgrade/lock
 sudo systemctl start zmm-upgrade.path
 ```
 
 ### `203/EXEC: Permission denied`
 
 ```
-zmm-upgrade.service: Unable to locate executable '/opt/zigbee-matter-manager/scripts/upgrade.sh': Permission denied
+zmm-upgrade.service: Unable to locate executable '/opt/.zigbee-matter-manager/scripts/upgrade.sh': Permission denied
 ```
 
 **Cause:** SELinux denying execute, OR the file is missing the executable bit.
 
 **Diagnose:**
 ```bash
-ls -laZ /opt/zigbee-matter-manager/scripts/upgrade.sh
+ls -laZ /opt/.zigbee-matter-manager/scripts/upgrade.sh
 # Check 1: -rwxr-xr-x (executable bit)
 # Check 2: system_u:object_r:usr_t:s0 (NOT *_home_t)
 
-ausearch -m AVC -ts recent | grep upgrade.sh
+sudo ausearch -m AVC -ts recent | grep upgrade.sh
 # If you see "scontext=...:init_t ... tcontext=...:admin_home_t ... denied { execute }"
-# → SELinux issue. Move scripts to /opt/zigbee-matter-manager/scripts/ and run install_watcher.sh.
+# → SELinux issue: relabel as below.
 ```
 
 **Recovery:**
 ```bash
-sudo chmod 755 /opt/zigbee-matter-manager/scripts/*.sh
-sudo restorecon -Rv /opt/zigbee-matter-manager/scripts/
+sudo chmod 755 /opt/.zigbee-matter-manager/scripts/*.sh
+sudo restorecon -Rv /opt/.zigbee-matter-manager/scripts/
 ```
 
 ### Supervisor unit fights the swap (`bind: address already in use`)
@@ -927,7 +904,7 @@ If the dongle keeps wedging across upgrades, the swap is killing it dirty. Confi
 ### Trigger directory instead of file
 
 ```bash
-ls -la ~/.zigbee-matter-manager/data/upgrade/
+ls -la /opt/.zigbee-matter-manager/data/upgrade/
 drwxr-xr-x  ... trigger      # ← directory, not file!
 -rw-r--r--  ... trigger.tmp  # accumulates because os.replace can't replace dir
 ```
@@ -936,10 +913,10 @@ drwxr-xr-x  ... trigger      # ← directory, not file!
 
 **Recovery:**
 ```bash
-sudo rm -rf ~/.zigbee-matter-manager/data/upgrade/trigger
-sudo rm -f ~/.zigbee-matter-manager/data/upgrade/trigger.tmp
+sudo rm -rf /opt/.zigbee-matter-manager/data/upgrade/trigger
+sudo rm -f /opt/.zigbee-matter-manager/data/upgrade/trigger.tmp
 # Then re-run install_watcher.sh — the new version omits MakeDirectory=true
-sudo bash ~/zigbee-matter-manager/scripts/install_watcher.sh
+sudo bash /opt/.zigbee-matter-manager/scripts/install_watcher.sh
 ```
 
 The current Python upgrade_manager also defensively checks for this on every trigger write:
@@ -982,10 +959,10 @@ ps aux | grep -E "podman build|upgrade.sh" | grep -v grep
 
 If anything is running, **wait for it**. Builds typically take a few moments.
 
-If nothing is running, the lock is stale. The Python side auto-detects stale locks (PID dead OR age > 60min) and clears them. If you want to force-clear immediately, the UI surfaces a "Force-clear lock" option after a 409, or:
+If nothing is running, the lock is stale. The Python side auto-detects stale locks (PID dead OR age > 60min) and clears them. If you want to force-clear immediately, the UI offers to clear the lock after a 409, or:
 
 ```bash
-rm -f ~/.zigbee-matter-manager/data/upgrade/lock
+sudo rm -f /opt/.zigbee-matter-manager/data/upgrade/lock
 ```
 
 ### Stale "Failed" banner
@@ -998,7 +975,7 @@ The UI shows "Failed / Rolled back" indefinitely.
 
 ```bash
 echo '{"state":"idle","target_version":null,"updated_at":"'"$(date -u +%FT%TZ)"'","progress_percent":0,"current_step":"","error":null}' \
-    > ~/.zigbee-matter-manager/data/upgrade/status.json
+    | sudo tee /opt/.zigbee-matter-manager/data/upgrade/status.json
 ```
 
 The next click of Build / Swap / Rollback also auto-clears stale failed state via `reset_status(only_if_failed=True)` — the user is implicitly retrying.
@@ -1103,9 +1080,8 @@ If those fields don't match what's actually running, edit them by hand or trigge
 
 Known limitations and planned improvements:
 
-1. **`run_container.sh` / `build.sh` sync.** Currently a manual sync between two files. Refactor `build.sh` to expose `run_container` as a sourceable function so there's one source of truth.
-2. **Schema migration hooks.** No mechanism for "v1.4.0 needs to migrate `config.yaml` from schema v1 to v2 before starting". Currently relies on backward-compatible config parsing in the app.
-3. **Auto-swap option.** Currently auto-update stops at `ready_to_swap`. Add an "auto-swap during quiet window" toggle for users who want fully unattended upgrades.
+1. **Schema migration hooks.** No mechanism for "v1.4.0 needs to migrate `config.yaml` from schema v1 to v2 before starting". Currently relies on backward-compatible config parsing in the app.
+2. **Auto-swap option.** Currently auto-update stops at `ready_to_swap`. Add an "auto-swap during quiet window" toggle for users who want fully unattended upgrades.
 4. **Multi-step rollback.** Currently retains only the immediate previous version. Could add a "rollback chain" of N versions, but disk usage on a Rock 5B is the limiting factor (each image is ~1.5–2 GB).
 5. **Health check granularity.** `/api/system/health` returning 200 means "the app started". Could add a `/api/system/health?ready=true` variant that only returns 200 when all services are fully initialized — but with 40+ devices this can take 30+ seconds, longer than the 60-second swap window allows.
 6. **Build resumability.** A failed build today must be re-run from scratch. Podman caches layers internally, so the rebuild is fast — but the framework could expose a "Resume" button instead of "Build again".

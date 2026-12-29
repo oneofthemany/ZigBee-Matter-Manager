@@ -624,7 +624,7 @@ batch, returned as bare JSON arrays with no envelope, total or next link — so 
 short batch is the only end-of-data signal there is.
 
 Credentials are per-operator and never ship with this project. They are entered
-in Settings → APIs → Fuel and stored in `config/secrets.yaml`
+in Settings → API → Fuel and stored in `config/secrets.yaml`
 (git-ignored, chmod 600), or supplied as `ZMM_FUEL_FINDER_CLIENT_ID` /
 `ZMM_FUEL_FINDER_CLIENT_SECRET`, which take precedence. They deliberately do
 **not** live in `config.yaml`, which is tracked in git — a secret pasted there

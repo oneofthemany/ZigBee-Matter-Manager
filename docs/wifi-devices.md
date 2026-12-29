@@ -1,7 +1,7 @@
 # Wi-Fi devices: Shelly and ESPHome
 
 Shelly and ESPHome devices on their **local** APIs — no vendor cloud. Add them
-under **Settings → APIs → Shelly / ESPHome** (admin); they then appear in the
+under **Settings → API → Shelly / ESPHome** (admin); they then appear in the
 device list and behave like any Zigbee or Matter device: rule triggers,
 conditions and commands, notification rules, alarm zones, Frames, rooms, the swarm.
 
