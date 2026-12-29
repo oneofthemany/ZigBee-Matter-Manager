@@ -165,10 +165,11 @@ subset of that user's scopes, has an optional expiry, and an optional
 device-id label so you can revoke a stolen phone without affecting the
 other devices the user owns.
 
-**A narrow token is not a hard boundary yet.** Any valid token can call
-`POST /api/auth/tokens` to issue another for the same user with all of that
-user's scopes. Issue tokens for ordinary accounts, never from an admin account,
-and after revoking a lost one check the list for tokens you don't recognise.
+**A token can't manage credentials.** Creating, listing and revoking tokens,
+and replacing MFA recovery codes, need a browser sign-in; a token gets a 403,
+even an admin's. So a lost narrow token can't be turned into a stronger one, and
+a script can't issue tokens. Still prefer ordinary accounts to an admin's for
+tokens.
 
 Token plaintext is shown ONCE at issue time. Copy it immediately — ZMM
 only stores its SHA-256 hash, so a forgotten token can't be recovered;
@@ -385,7 +386,7 @@ Self-service, while already logged in:
 | `POST /api/auth/mfa/enrol/start` | returns secret + `otpauth` URI |
 | `POST /api/auth/mfa/enrol/finish` | confirm with TOTP, returns recovery codes |
 | `POST /api/auth/mfa/disable` | self-disable (re-prompts for password) |
-| `POST /api/auth/mfa/recovery-codes/regenerate` | new set, invalidates the old |
+| `POST /api/auth/mfa/recovery-codes/regenerate` | new set, invalidates the old (browser sign-in only) |
 | `GET /api/auth/mfa/status` | state for the current user |
 
 Admin:

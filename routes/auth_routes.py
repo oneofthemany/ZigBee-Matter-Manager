@@ -99,6 +99,17 @@ class IssueTokenRequest(BaseModel):
     device_id: Optional[str] = None
 
 
+def require_web_session(
+        principal: Principal = Depends(require_authenticated),
+) -> Principal:
+    """Dependency: signed in through the browser. A token must not manage
+    credentials, or a leaked narrow one could mint its owner's full access."""
+    if principal.auth_method != "cookie":
+        raise HTTPException(
+            403, "This needs an interactive web session (not a bearer token).")
+    return principal
+
+
 # registration
 
 def register_auth_routes(
@@ -311,7 +322,7 @@ def register_auth_routes(
 
     @app.post("/api/auth/mfa/recovery-codes/regenerate")
     async def mfa_regen_recovery(
-            principal: Principal = Depends(require_authenticated),
+            principal: Principal = Depends(require_web_session),
     ):
         try:
             codes = await _sec().regenerate_recovery_codes(
@@ -412,7 +423,7 @@ def register_auth_routes(
 
     @app.post("/api/auth/mfa/recovery-codes/regenerate")
     async def mfa_regen_recovery(
-            principal: Principal = Depends(require_authenticated),
+            principal: Principal = Depends(require_web_session),
     ):
         try:
             codes = await _sec().regenerate_recovery_codes(
@@ -681,7 +692,7 @@ def register_auth_routes(
 
     @app.get("/api/auth/tokens")
     async def list_tokens(
-            principal: Principal = Depends(require_authenticated),
+            principal: Principal = Depends(require_web_session),
             username: Optional[str] = None,
     ):
         mgr = _auth()
@@ -694,7 +705,7 @@ def register_auth_routes(
     @app.post("/api/auth/tokens")
     async def issue_token(
             req: IssueTokenRequest,
-            principal: Principal = Depends(require_authenticated),
+            principal: Principal = Depends(require_web_session),
     ):
         mgr = _auth()
         is_admin = "admin" in principal.scopes
@@ -739,7 +750,7 @@ def register_auth_routes(
     @app.delete("/api/auth/tokens/{token_id}")
     async def revoke_token(
             token_id: str,
-            principal: Principal = Depends(require_authenticated),
+            principal: Principal = Depends(require_web_session),
     ):
         mgr = _auth()
         target = None

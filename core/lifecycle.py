@@ -385,6 +385,9 @@ class DeviceLifecycleMixin:
                     changed_data = {**changed_data, **extras}
                     # Keep state authoritative so the next diff is correct.
                     zha_device.state.update(extras)
+                    # full_state marks a republish of cached state, not a report.
+                    if full_state is None:
+                        zha_device.note_temperature(extras)
         except Exception as e:
             logger.debug(f"[{zha_device.ieee}] Profile transform failed: {e}")
 

@@ -104,6 +104,16 @@ class DeviceStateManagerMixin:
             self._available = True
             self.service.handle_device_update(self, {})
 
+    # When a temperature last arrived, repeats included; 0 until one does. The
+    # heating controller ages valves by it (heating-controller.md, "Quiet valves").
+    temperature_reported_at: float = 0.0
+
+    def note_temperature(self, data: Dict[str, Any]) -> None:
+        """Record a live report. Never call it with cached or republished state."""
+        if any(data.get(k) is not None
+               for k in ('local_temperature', 'current_temperature', 'temperature')):
+            self.temperature_reported_at = time.time()
+
     def update_state(self, data: Dict[str, Any], qos: Optional[int] = None, endpoint_id: Optional[int] = None):
         """Update device state and notify the service."""
         if hasattr(self, 'capabilities') and hasattr(self.capabilities, 'filter_state_update'):
@@ -132,6 +142,7 @@ class DeviceStateManagerMixin:
                 if v is not None and v != 0 and v != 0x8000:
                     data['temperature'] = v
                     break
+        self.note_temperature(data)
 
         changed = {}
         duplicates_detected = []

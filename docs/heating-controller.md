@@ -39,7 +39,7 @@ A circuit represents one call-for-heat signal to the boiler. Most UK homes have 
 1. **Snapshot** every device's current state.
 2. **Pick a room temperature source**, in priority order:
     - External sensor (`temperature_sensor_ieee`), if present and reading
-    - Mean of the room's TRV `local_temperature`s
+    - Mean of the room's TRV `local_temperature`s, leaving out any TRV that has gone quiet (§ Quiet valves)
 3. **Classify each room** against its effective target (§ Targets):
     - `cold`       while the room is calling (§ Hysteresis)
     - `hot`        if `current > target + 0.3 °C`
@@ -426,8 +426,27 @@ reports are missed.
 Freshness is skipped entirely when `temp_source == "external"`: the TRV's own
 `local_temperature` is driving no decision, so its staleness is not a health
 signal for that room. A TRV reporting *no* temperature at all is still a
-genuine failure and is distinguished from "stale". No DuckDB history at all is
-treated as a fresh install, not a fault.
+genuine failure and is distinguished from "stale".
+
+### Quiet valves
+
+A valve that dies while its last reading was cold would otherwise keep its room
+calling for heat. So where the valves steer the room, a TRV's temperature is
+ignored once it is older than that TRV's own limit, and the others are averaged
+without it. With no recent reading left, the room is `unknown` and never calls.
+Room health names the TRV for as long as it is quiet.
+
+- **The limit** is *Per-device freshness*, with one difference: a TRV with no
+  known cadence is trusted for `FRESHNESS_LOOKBACK_HOURS` (6 h), not 15 minutes.
+  The shipped TRVZB and Aqara E1 entries give none, and a short limit would cut
+  the heating in rooms whose valves are healthy but report less often. A room's
+  `freshness_threshold_minutes` shortens it.
+- **The age** comes from the device itself (`temperature_reported_at`, set by
+  every live report, repeated values included), so a database fault can't make
+  every valve look dead. DuckDB is asked only until a TRV reports after a
+  restart; if it has nothing in the lookback either, the reading counts as old.
+  A newly installed hub's rooms are therefore `unknown` until their TRVs first
+  report.
 
 ### Stale-sensor fallback
 

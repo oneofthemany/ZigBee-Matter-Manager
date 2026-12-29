@@ -57,6 +57,11 @@ disarm (PIN) from any state ──▶ disarmed
   zone (the door you come in by) gives the entry delay (default 30 s); every other zone
   triggers at once. A zone trips on a contact opening, motion/occupancy, or
   tamper — so a camera with ONVIF motion is a zone too ([cameras.md](cameras.md)).
+- **During the entry delay** the other zones are still watched: a door or window
+  that isn't an entry zone opening, or a tamper on any zone, sounds the alarm at
+  once and the alert names it. Motion waits for the delay to end, because you may
+  walk past a sensor on the way to disarm, and an entry zone tripping again
+  doesn't restart it.
 - **The exit delay** is per mode (default 60 s away, none for home and night).
   Nothing trips while it runs — leaving the house trips sensors.
 - **Triggered** switches the sirens on, and alerts everyone (or the chosen

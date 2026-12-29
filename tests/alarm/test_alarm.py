@@ -157,6 +157,66 @@ def run() -> Checker:
             await r.sensor("back", contact=False)
             c.check("alerts go only to the chosen people when set", r.alerts[0][0] == ["sam"], r.alerts)
 
+    async def during_entry_delay():
+        c.section("sensors during the entry delay")
+
+        async def pending(tmp, **cfg):
+            r = Rig(tmp, **cfg)
+            await r.panel.arm("away", "alex", None)
+            await r.later(61)
+            await r.sensor("front", contact=False)
+            return r, r.panel
+
+        with tempfile.TemporaryDirectory() as tmp:
+            r, p = await pending(tmp)
+            ends = p.deadline
+            r.clock.t += 10
+            await r.sensor("pir", occupancy=True)
+            c.check("motion doesn't sound the alarm early", p.state == A.PENDING and p.deadline == ends
+                    and p.cause["name"] == "Front door", (p.state, p.deadline, p.cause))
+            await r.sensor("front", contact=True)
+            await r.sensor("front", contact=False)
+            c.check("the entry door again neither restarts nor lengthens it",
+                    p.state == A.PENDING and p.deadline == ends, (p.state, p.deadline))
+            await r.sensor("back", contact=True)
+            c.check("a door that isn't an entry zone closing is ignored", p.state == A.PENDING, p.state)
+            await r.sensor("back", contact=False)
+            c.check("but opening it sounds the alarm at once",
+                    p.state == A.TRIGGERED and r.devs["siren"].sent == ["on"], (p.state, r.devs["siren"].sent))
+            c.check("and the alert names it, once", len(r.alerts) == 1
+                    and "Back door opened" in r.alerts[0][1]["body"], r.alerts)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            r, p = await pending(tmp)
+            await r.later(29)
+            c.check("the delay still runs its full length", p.state == A.PENDING, p.state)
+            await r.later(2)
+            c.check("and then sounds for the entry door", p.state == A.TRIGGERED
+                    and "Front door opened" in r.alerts[0][1]["body"], (p.state, r.alerts))
+
+        for ieee, name in (("front", "Front door"), ("pir", "Hall PIR")):
+            with tempfile.TemporaryDirectory() as tmp:
+                r, p = await pending(tmp)
+                await r.sensor(ieee, occupancy=True, tamper=True)
+                c.check(f"a tamper on the {name} sounds at once and is named", p.state == A.TRIGGERED
+                        and f"{name} tampered" in r.alerts[0][1]["body"], (p.state, r.alerts))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            r, p = await pending(tmp, zones=[
+                {"ieee": "front", "entry": True, "modes": ["away"]},
+                {"ieee": "pir", "entry": True, "modes": ["away"]},
+                {"ieee": "back", "entry": False, "modes": ["night"]}])
+            p.bypassed = ["pir"]
+            await r.sensor("back", contact=False)
+            await r.sensor("pir", tamper=True)
+            c.check("a sensor of another mode, or a bypassed one, is still ignored",
+                    p.state == A.PENDING, p.state)
+            await p.set_pin("alex", "1234")
+            res = await p.disarm("alex", "1234")
+            await r.later(60)
+            c.check("disarming in time keeps it quiet", res["success"] and p.state == A.DISARMED
+                    and "on" not in r.devs["siren"].sent, (res, p.state, r.devs["siren"].sent))
+
     async def pins():
         c.section("disarming and PINs")
         with tempfile.TemporaryDirectory() as tmp:
@@ -277,6 +337,6 @@ def run() -> Checker:
             c.check("zones drop unknown modes, duplicates and the panel itself",
                     cfg["zones"] == [{"ieee": "x", "entry": False, "modes": ["away"]}], cfg["zones"])
 
-    for scenario in (arming, triggering, pins, automation, restart):
+    for scenario in (arming, triggering, during_entry_delay, pins, automation, restart):
         asyncio.run(scenario())
     return c
