@@ -310,6 +310,14 @@ export function renderOverviewTab(device) {
         let val = shownValue(def, s);
         const unit = def.unit ? ` <span class="text-muted fw-normal">(${def.unit})</span>` : '';
         let html = `<div class="col-md-6"><label class="form-label x-small mb-0 fw-bold">${def.label}${unit}</label>`;
+        if (def.read_only) {
+            // No form field, so a save can never send it.
+            const hit = (def.options || []).find(o => o.value == val);
+            const text = hit ? hit.label : (val === '' || val === null || val === undefined ? '—' : val);
+            html += `<div class="small" data-read-only="${def.name}">${text}</div>`;
+            if (def.description) html += `<div class="form-text x-small mt-0">${def.description}</div>`;
+            return html + `</div>`;
+        }
         if (def.type === 'zones') {
             // One toggle per zone; the hidden field carries the mask the form saves.
             const mask = Number.isInteger(Number(val)) && val !== '' ? Number(val) : null;
@@ -361,8 +369,9 @@ export function renderOverviewTab(device) {
                 <div class="tab-pane fade show active" id="cfgNamed" role="tabpanel"><div class="row g-2">
                     ${named.map(controlHtml).join('') || '<div class="text-muted small fst-italic">None yet.</div>'}</div></div>
                 <div class="tab-pane fade" id="cfgUnnamed" role="tabpanel">
-                    <div class="small text-muted mb-2">Attributes this device accepts writes to that nothing
-                    has named yet. What each does is not known: change one, watch the device, and name it in
+                    <div class="small text-muted mb-2">The maker's own values, which this device lets ZMM
+                    change but nothing has named yet. You can leave them alone: they need no action. Changing one
+                    without knowing what it does can upset the device. Once you know what one means, name it in
                     Identity &rarr; Edit its entry.</div><div class="row g-2">${unnamed.map(controlHtml).join('')}</div></div>
                 </div>`;
         } else {

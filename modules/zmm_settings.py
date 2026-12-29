@@ -502,6 +502,8 @@ def options(device) -> List[Dict[str, Any]]:
                                                for k, v in st["values"].items()])
         else:
             opt.update(type="number")
+        if st.get("read_only"):
+            opt["read_only"] = True
         if st.get("mfr"):
             opt["manufacturer_code"] = int(st["mfr"], 16)
         opts.append(opt)
@@ -681,6 +683,9 @@ async def apply_checked(device, updates: Dict[str, Any]) -> Dict[str, str]:
     for name, ep, st in _instances(device):
         if name not in updates:
             continue
+        if st.get("read_only"):
+            results[name] = FAILED
+            continue
         cluster = (device.zigpy_dev.endpoints[ep].in_clusters or {}).get(int(st["cluster"], 16))
         if cluster is None:
             results[name] = FAILED
@@ -811,7 +816,7 @@ def _from_raw(st: Dict[str, Any], raw: Any) -> Any:
 def names(device) -> set:
     """Setting names this device takes: what `apply_command` can be asked for."""
     try:
-        return {name for name, _, _ in _instances(device)}
+        return {name for name, _, st in _instances(device) if not st.get("read_only")}
     except Exception as e:
         logger.debug(f"[{getattr(device, 'ieee', '?')}] entry settings unavailable: {e}")
         return set()
@@ -948,8 +953,12 @@ async def apply_raw_checked(device, updates: Dict[str, Any]) -> Dict[str, str]:
     if not wanted:
         return results
     known = _writable(device)
+    # The entry's word holds under the raw id too, as an open page may still send it.
+    kept = {(int(st["cluster"], 16), int(st["attr"], 16)) for st in _entry_settings(device) if st.get("read_only")}
     for name, shown in wanted.items():
         a = known.get(name)
+        if a and (a["cluster"], a["attr"]) in kept:
+            a = None
         cluster = (device.zigpy_dev.endpoints[a["ep"]].in_clusters or {}).get(a["cluster"]) if a else None
         if cluster is None:
             results[name] = FAILED

@@ -57,7 +57,9 @@ That is all most people need.
 - **Settings** in the device's **Overview → Configuration**, under **Device
   Settings**. Ones that have a name are under **Named**. Everything else the
   device lets you change is under **Unnamed**, labelled by its code until
-  something names it: you can still change it there.
+  something names it. You can leave those alone; they need no action. A few
+  named ones show a value but no control, because setting them from ZMM would
+  work against it.
 - The battery level, wherever the device keeps it.
 
 Saving in Configuration only sends the settings you changed.
@@ -165,8 +167,10 @@ shows under its name, a setting under Device Settings.
 
 Only the values the device sends by itself are listed
 at first; tick the box to see the ones it only lists, usually the maker's
-internals. To find which is which, change one in Configuration → Unnamed and
-watch what the device does, or use *Values I know*.
+internals. To find which is which, use *Values I know*, or look the device up
+in its maker's or another project's published list. Changing one in
+Configuration → Unnamed to see what happens can upset the device, so note its
+old value first and do it only on a device you can afford to set up again.
 
 Blob tags are values some makers (Aqara) pack into one status report. The
 table lists every tag the device has sent with its last value, so you can

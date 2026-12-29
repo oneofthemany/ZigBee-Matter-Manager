@@ -201,8 +201,13 @@ learning write probe), of a whole-number or on/off type, and not offered by an
 entry setting or a handler option, is a control under its id
 (`raw_<ep>_<cluster>_<attr>`): a number bounded by its type, or Off/On. The
 settings form shows them under their own *Unnamed* tab and sends only the
-controls a person changed. Naming one in the entry turns it into an ordinary
-setting, and it leaves the Unnamed tab.
+controls a person changed, and says they can be left alone. Naming one in the
+entry turns it into an ordinary setting, and it leaves the Unnamed tab.
+
+A setting with `"read_only": true` is shown by name and value with no control,
+and every write of it is refused, under its raw id too. It is for one whose
+meaning is known but which should not be set from ZMM, such as a radiator
+valve's own boost, which would work against the heating control.
 
 ---
 

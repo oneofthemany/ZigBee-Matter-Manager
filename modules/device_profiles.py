@@ -423,6 +423,9 @@ def _normalise_zmm(z: Any) -> Dict[str, Any]:
                 setting[k] = v
         if st.get("unit"):
             setting["unit"] = str(st["unit"])[:8]
+        # Shown by name, never written: a control would be unsafe or mislead.
+        if st.get("read_only") is True:
+            setting["read_only"] = True
         # Which reading's report cadence this setting governs (device-profiles.md §4).
         for k in ("report_interval", "report_mode"):
             if re.fullmatch(r"[a-z][a-z_]{0,31}", str(st.get(k) or "")):
