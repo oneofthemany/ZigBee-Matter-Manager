@@ -59,7 +59,7 @@ Everything runs on one Python event loop, with a DuckDB time-series store undern
 
 The deployment is **two processes, deliberately**. The app serves the house on `:8000`. A second, much smaller **[ZMM Manager](#-zmm-manager-the-sidecar)** sidecar serves `:8001` and does nothing but watch, recover and upgrade the app — so the surface you need when the app is broken is never part of the app that broke.
 
-**Current release:** `v04.09.09.2026`
+**Releases:** [all versions](https://github.com/oneofthemany/ZigBee-Matter-Manager/tags)
 
 ---
 
@@ -388,16 +388,20 @@ See **[docs/speaker_sync.md](docs/speaker_sync.md)** and **[docs/open-zone.md](d
 
 A **Philips Hue Play gradient strip** joined to ZMM can follow whatever an OpenZone zone is playing — no Hue bridge, no sync box, no cloud.
 
-- **Disco** — rays of alternating colours that change place on the beat, with near-darkness between them. Swaps, bursts from the middle, chases and sweeps take turns
+- **Disco** — rays of alternating colours that change place on the beat, with near-darkness between them. Swaps, bursts from the middle, chases and sweeps, in the order you choose, changing every 1 to 32 beats or never
+- **As lively as the track** — slow or quiet music glides from colour to colour, fast and full music flashes on every beat, and a drop lands on its bar. Or set the pace by hand
+- **Your own colours and shows** — build palettes with a colour picker, save the whole look under a name and bring it back in one press
+- **DJ mode** — a full-screen desk for phone or tablet. Cue a pattern, palette or show and it drops on the first beat of the next bar; build-ups, blackout, tap tempo and a flash fader are under your fingers. Or leave it on Autopilot and step in when you like
 - **Pulse** — the whole strip breathes with the bass, and its colours travel faster as the music fills out
 - **Each track's own BPM** — found on the hub by the same `zmm_eq` engine that does the zone's EQ: it isolates the kick, falls back to the bass and mids or the snare when the kick is buried, and locks a beat grid to it. **Half** and **Double** put it right when a track is ambiguous
 - **Ahead of the sound, not behind it** — ZMM reads what the speakers have been sent but not yet played, so the colours can leave early enough to land on the beat
-- **Gentle by design** — no part of the strip flashes more than three times a second, and the radio is never sent more than 15 messages a second
-- **Nine palettes**, which also play on their own, still or moving, with no music at all
+- **Gentle by design** — no part of the strip flashes more than three times a second, whatever you press, and the radio is never sent more than 15 messages a second
+- **Nine palettes** to start from, which also play on their own, still or moving, with no music at all
 
 <p align="center">
-  <img src="docs/images/screenshot-strip-music.jpg" alt="Music card for a gradient strip with zone, Disco or Pulse, the BPM, colours and timing" width="45%">
-  <br><em>Music — pick a zone, a look and a palette; the BPM is measured afresh for every track</em>
+  <img src="docs/images/screenshot-strip-music.jpg" alt="Music tab for a gradient strip with zone, flashes, beats, patterns in order, colours and shows" width="40%">
+  <img src="docs/images/screenshot-strip-dj.jpg" alt="DJ mode with the bar count, pattern pads, a cued pattern, flash and brightness faders, and colour pads" width="40%">
+  <br><em>Music — set the show, or run it live in DJ mode: the outlined pad starts on the next bar</em>
 </p>
 
 See **[docs/hue-sync.md](docs/hue-sync.md#following-music)**.
@@ -439,7 +443,7 @@ Drive tracking fed by the Android companion app's drive mode, plus cheapest-fuel
 
 > Station names, addresses and postcodes in this screenshot are placeholders.
 
-Fuel is **UK-only today**; making the region a setting is in progress — see **[Roadmap](#-roadmap)**. Full reference: **[docs/journeys.md](docs/journeys.md)**.
+Fuel prices cover the UK, Germany, Spain, France, Italy and three Australian states, with area averages for the US ([regions](#multi-region-fuel-prices)). Full reference: **[docs/journeys.md](docs/journeys.md)**.
 
 ### 🐝 Beekeeper — DNS Ad & Tracker Blocking
 
@@ -785,7 +789,7 @@ Access at **http://YOUR_IP:8000**. All tabs update in real time over the WebSock
 | **Heating** | `heating_advisor.py`, `heating_controller.py`, `thermal_profile.py`, `solar_gain.py`, `radiator_sizing.py` | Modelling and active multi-zone control |
 | **Energy** | `modules/octopus.py` | Smart-meter consumption, tariffs, Home Mini demand |
 | **Media** | `modules/media/` + `zmm_eq` (Rust) | Players, OpenZone sync, server-side EQ, TTS, therapy synth |
-| **Hue Sync** | `modules/huesync.py` + `zmm_huesync` (Rust) | Philips Hue HDMI sync box: power, light sync, mode, intensity, brightness, input; can take the Hue bridge's place for a Play gradient strip (`modules/hue_bridge.py`), which also has moving colour presets (`modules/hue_presets.py`) and follows an OpenZone zone's music, with disco rays on its beat (`modules/hue_music.py`, `modules/beat_tracker.py`) |
+| **Hue Sync** | `modules/huesync.py` + `zmm_huesync` (Rust) | Philips Hue HDMI sync box: power, light sync, mode, intensity, brightness, input; can take the Hue bridge's place for a Play gradient strip (`modules/hue_bridge.py`), which also has moving colour presets (`modules/hue_presets.py`) and follows an OpenZone zone's music, with your own light shows on its beat and a live DJ mode (`modules/hue_music.py`, `modules/light_shows.py`, `modules/light_desk.py`, `modules/beat_tracker.py`) |
 | **Journeys & Fuel** | `modules/journeys.py`, `modules/fuel/` | Trip segmentation, driving behaviour, regional fuel providers |
 | **Beekeeper** | sidecar process + `modules/adblock.py` | DNS sinkhole and its loopback control bridge |
 | **Presence** | `presence_users.py`, `places.py`, `zones.py` | People, shared geofences, RSSI room occupancy |

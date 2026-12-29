@@ -22,9 +22,7 @@
         "offer": "on_off:turn_on",
         "device_class": [
           "light",
-          "color_light",
-          "switch",
-          "plug"
+          "color_light"
         ]
       },
       "off": {
@@ -72,9 +70,7 @@
         "offer": "on_off:turn_off",
         "device_class": [
           "light",
-          "color_light",
-          "switch",
-          "plug"
+          "color_light"
         ]
       }
     },
@@ -114,8 +110,7 @@
         "offer": "on_off:turn_on",
         "device_class": [
           "light",
-          "color_light",
-          "switch"
+          "color_light"
         ]
       }
     },
@@ -201,9 +196,7 @@
         "offer": "on_off:toggle",
         "device_class": [
           "light",
-          "color_light",
-          "switch",
-          "plug"
+          "color_light"
         ]
       }
     },
@@ -295,8 +288,7 @@
         "collect": true,
         "device_class": [
           "light",
-          "color_light",
-          "switch"
+          "color_light"
         ]
       }
     },
@@ -334,8 +326,7 @@
         "offer": "on_off:turn_on",
         "device_class": [
           "light",
-          "color_light",
-          "switch"
+          "color_light"
         ]
       }
     },
@@ -586,8 +577,7 @@
         "optional": true,
         "device_class": [
           "light",
-          "color_light",
-          "switch"
+          "color_light"
         ]
       }
     },

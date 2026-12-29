@@ -59,9 +59,9 @@
   },
   {
     "id": "seasonal_lights_at_dusk",
-    "title": "Seasonal lights on at dusk",
-    "description": "A plug running festive lights: on as daylight fades during the season, off at daybreak and once the season is over.",
-    "category": "lighting",
+    "title": "Festive plugs on at dusk",
+    "description": "For a plug that decorations are plugged into: on as daylight fades during the season, off at daybreak and once the season is over.",
+    "category": "convenience",
     "scope": "house",
     "slots": {
       "dusk": {"role": "trigger", "offer": "weather:got_dark_out"},
@@ -71,7 +71,7 @@
               "prefer": "same_device", "prefer_slot": "plug"}
     },
     "emits": {
-      "name": "Seasonal lights on at dusk",
+      "name": "Festive plugs on at dusk",
       "source": "dusk",
       "conditions": ["dusk", "season"],
       "then": ["plug"],

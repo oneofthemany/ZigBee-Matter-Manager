@@ -10,7 +10,7 @@ import { renderScheduleSection, bindScheduleEvents } from './schedule.js';
 import { UNKNOWN, anyTrue, isClosed, isOnAt, meterReading, reading, show } from '../device-readings.js';
 import { sliderAttrs, sliderValue } from '../slider-hold.js';
 import { stripPresetsHtml } from '../hue-presets.js';
-import { stripMusicHtml } from '../hue-music.js';
+import { withMusicTab } from '../hue-music.js';
 
 const log = zmmLog('modal-control');
 
@@ -266,6 +266,10 @@ const onOffText = on => (on === undefined ? UNKNOWN : on ? 'ON' : 'OFF');
 const toneOf = badge => ({ 'bg-success': 'text-success', 'bg-danger': 'text-danger' }[badge] || 'text-secondary');
 
 export function renderControlTab(device) {
+    return withMusicTab(device, renderControls(device));
+}
+
+function renderControls(device) {
     const s = device.state || {};
     let html = '<div class="row g-3">';
     let controlsFound = false;
@@ -995,7 +999,7 @@ export function renderControlTab(device) {
         });
     }
 
-    html += stripPresetsHtml(device) + stripMusicHtml(device);
+    html += stripPresetsHtml(device);
 
     // Show Button/Remote Actions
     if (device.capabilities && Array.isArray(device.capabilities)) {

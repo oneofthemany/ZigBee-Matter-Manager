@@ -268,9 +268,20 @@ reachability of every actuator so this cannot recur.
 `DEVICE_CLASS_RULES` is ordered on the same principle: identity capabilities
 first (only a person has `person`, and the weather must outrank the temperature
 it reports), then unambiguous hardware, then sensing that cannot be faked,
-*then* the switchable classes. A plug outranks a light, because a metering
-socket often advertises a level cluster it does not use while a dimmable bulb
-almost never reports power.
+*then* the switchable classes.
+
+#### Which devices are lights
+
+ZMM already decides whether each device is a light or a switch
+([endpoint-classification.md](endpoint-classification.md)), and `switchable_kind`
+takes that answer. Clusters can't replace it: a socket may dim its indicator LED,
+and a bulb may meter its energy. Only a device whose stack says neither is judged
+by its capabilities, and there a plug outranks a light.
+
+A suggestion about lights accepts `light` and `color_light` only. ZMM can't tell
+what a wall switch or relay feeds, so those are left to **Or wire it to
+something** and the rule builder. Sockets have suggestions of their own, such as
+festive plugs, the extractor and cutting power on a leak.
 
 `tests/swarm/test_real_house.py` pins all of it to a live household's device
 shapes — including the awkward ones — so this class of nonsense cannot come
@@ -565,7 +576,7 @@ matched; `window_open_pause_heating` is retired that way in favour of
     "dark":  {"role": "condition", "offer": "illuminance:is_dark",
               "optional": true, "prefer": "same_device", "prefer_slot": "trig"},
     "light": {"role": "action",    "offer": "on_off:turn_on",
-              "device_class": ["light", "color_light", "switch", "plug"]}
+              "device_class": ["light", "color_light"]}
   },
   "emits": {
     "name": "{room} light on presence",

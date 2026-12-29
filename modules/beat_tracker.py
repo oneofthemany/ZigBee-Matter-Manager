@@ -42,6 +42,10 @@ RECENT_S = 2.5
 NUDGE = 0.35
 OFF_GRID = 0.2                      # of a beat
 PATIENCE = 4                        # looks that must disagree before the grid is laid again
+BAR = 4
+BAR_KEEP, BAR_SURE = 0.97, 4        # how long a beat has a say in where the bar starts; beats in a row to change it
+HOLLOW, SOLID = 0.35, 0.55          # every other beat this much weaker than the rest: counted at half, and back
+SETTLED = 12                        # beats judged before the count is to be trusted
 COAST_S = 10.0                      # how long the grid runs on through a passage without a beat
 
 BPMS = np.arange(SLOWEST, FASTEST + STEP, STEP)
@@ -88,7 +92,17 @@ class BeatTracker:
         self._good = 0.0                             # when a beat was last clear
         self._odd, self._firm = 0, False             # looks that disagreed; enough hits to say so
         self._maybe = None                           # a first sight of a beat, to be seen again
-        self.times = 1.0                             # half or double, by the user's correction
+        self.times = 1.0                             # half or double of the grid is what is counted
+        self.corrected = False                       # by the user, so it is no longer judged
+        self.one = 0.0                               # a beat that starts a bar, by this count
+        self.told = False                            # the user said which, so it is no longer judged
+        self.tapped = None                           # (a beat in seconds from start, seconds a beat), over what is found
+        self._bar = np.zeros(2 * BAR)                # how much each beat looks like the first of a bar, over two
+        self._strong = np.zeros((2, 2))              # how hard even and odd beats are struck, by kick and by snare
+        self._hardest = np.zeros(2)
+        self._usual = np.full(3, 1e-6)
+        self._tone: Optional[np.ndarray] = None
+        self._judged = self._better = self.settled = 0
         self.band: Optional[int] = None
         self.clear = 0.0
 
@@ -212,6 +226,7 @@ class BeatTracker:
                 elif self._odd >= PATIENCE:
                     keep = [b for b in self.grid if b < edge - SPAN_S / 2]
                     self._period, self._odd = period, 0
+                    self._bar[:] = self._strong[:] = 0  # the count may not run on
                     first = keep[-1] if keep else 0.0
                     first -= self._off(first, period, phase)
                     if keep:
@@ -237,6 +252,45 @@ class BeatTracker:
             del self.grid[:spare]
             self._origin += spare
 
+        self._judge_bar(edge)
+
+    def _judge_bar(self, edge: float) -> None:
+        """Which beat starts the bar: kicks fall on it, snares don't, and the bass or the chord changes there.
+        And whether every other beat has neither, when the music is felt at half the tempo."""
+        self._judged = max(self._judged, self._origin)
+        while self._judged - self._origin + 1 < len(self.grid) and self.grid[self._judged - self._origin + 1] + 0.1 < edge:
+            i = self._judged - self._origin
+            a, b = (int((t - LATE_S) * HOPS) - self._first for t in self.grid[i:i + 2])
+            self._judged += 1
+            if a < 10 or b - a < 12:
+                continue
+            levels = self._levels
+            struck = np.maximum(0, levels[a - 2:a + 8].max(axis=0) - levels[a - 10:a - 3].mean(axis=0))
+            # What lasts from this beat to the next, whatever is struck in between.
+            tone = np.log1p(200 * np.median(levels[a + 8:b - 2, :LEADS - 1], axis=0))
+            seen = np.array([struck[:len(KICK)].max(), struck[LEADS - 1], 0 if self._tone is None else np.abs(tone - self._tone).sum()])
+            self._tone = tone
+            self._usual += 0.1 * (seen - self._usual)
+            kick, snare, change = np.minimum(3, seen / np.maximum(self._usual, 1e-6))
+            self._bar *= BAR_KEEP
+            self._bar[(self._judged - 1) % (2 * BAR)] += kick - snare + 2 * change
+            self._strong *= BAR_KEEP
+            # Against the hardest hits, and squared: hats leak into the snare's band on every beat.
+            self._hardest = np.maximum(seen[:2], 0.98 * self._hardest)
+            self._strong[(self._judged - 1) % 2] += (seen[:2] / np.maximum(self._hardest, 1e-6)) ** 2
+            self.settled += 1
+            struck_by = self._strong[self._strong.sum(axis=1).argmax()]
+            hollow = self._strong.max(axis=1).min() / max(struck_by.sum(), 1e-6)
+            if struck_by[0] < struck_by[1] / 2:
+                hollow = 1.0                        # snares alone: the kick between them is only hard to hear
+            if self.settled >= SETTLED and not self.corrected and 60 / self._period / 2 >= SLOWEST / 2:
+                self.times = 0.5 if hollow < (HOLLOW if self.times == 1 else SOLID) else 1.0
+            count = 2 * BAR if self.times < 1 else BAR
+            best = int(self._bar.reshape(-1, count).sum(axis=0).argmax())
+            self._better = self._better + 1 if best != int(self.one) % count else 0
+            if self._better >= BAR_SURE and not self.told:
+                self.one, self._better = float(best), 0
+
     @staticmethod
     def _off(at: float, period: float, phase: float) -> float:
         """How far `at` is after the nearest seen beat."""
@@ -245,6 +299,9 @@ class BeatTracker:
     def at(self, sample: float) -> Optional[Beat]:
         """Where in the beat this sample is, or None when no beat is known there."""
         t, grid = (sample - self.start) / self.rate, self.grid
+        if self.tapped is not None:
+            first, period = self.tapped
+            return Beat((t - first) / period, 60 / period)
         if not grid or t < grid[0] - self._period or t > grid[-1] + COAST_S:
             return None
         i = int(np.searchsorted(grid, t, "right")) - 1

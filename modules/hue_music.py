@@ -2,9 +2,9 @@
 Hue gradient strips following the music of an OpenZone zone (docs/hue-sync.md, "Following music").
 
 The engine only copies the sound being heard, on its own loop (open-zone.md A.1); it is measured
-here, so the speakers' loop does no analysis. Two looks: Disco, rays that change place on the beat
-(beat_tracker), and Pulse, which it falls back on while no beat is known. One sender owns a strip at a time: TV sync, then the
-music, then a preset.
+here, so the speakers' loop does no analysis. Two looks: Disco, a show of rays on the beat
+(light_desk, beat_tracker), and Pulse, which follows the bass. One sender owns a strip at a time:
+TV sync, then the music, then a preset.
 """
 
 import asyncio
@@ -20,8 +20,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from modules import hue_presets, hue_stream
-from modules.beat_tracker import SPAN_S, Beat, BeatTracker, EqChain
+from modules import hue_presets, hue_stream, light_shows
+from modules.beat_tracker import SETTLED, SPAN_S, Beat, BeatTracker, EqChain
+from modules.light_desk import RISE_GAP_S, Calm, Desk
 
 logger = logging.getLogger("hue_music")
 
@@ -45,18 +46,17 @@ SILENT = 0.003                             # -50 dBFS
 TOP_FALL_S = 30.0                          # loudness is judged against this much music, so quiet passages stay calm
 BEAT_AVERAGE_S = 1.0
 FLOOR = 0.25                               # never dark between beats
-RISE_GAP_S = 0.35                          # between rises in brightness: under three flashes a second
 SMALL_RISE, SMALL_RISE_GAP_S = 0.12, 1.0   # a small one must not use up the beat's turn
 FALL_S = 0.4
 LAP_CALM_S, LAP_LOUD_S = 60.0, 7.0         # once round the strip; the presets' slowest and fastest
 
 LOOKS = ("disco", "pulse")
-PATTERN_BEATS = 16
-GAP = 0.04                                 # nearly dark, between rays
-RISE = 0.1                                 # of full brightness: a smaller one is no flash
-RAYS_BPM = 180.0                           # above it, rays change every second beat
 SLOWEST_BPM, FASTEST_BPM = 30.0, 240.0
 LISTEN_S = 0.25
+LOUD_S, LOUD_OVER_S, LOUD_KEPT_S = 0.1, 1.5, 90.0      # loudness: measured every, judged over, compared with
+QUIET = 0.02                               # never full below this, however quiet the rest
+TAPS = 4
+TAP_NEAR = 0.06                            # a tapped tempo this near the found one means that one
 
 
 class Effect:
@@ -90,6 +90,10 @@ class Effect:
         self._energy += (energy - self._energy) * min(1.0, dt / BEAT_AVERAGE_S)
         self.at += dt * (1 / LAP_CALM_S + self._energy * (1 / LAP_LOUD_S - 1 / LAP_CALM_S))
         self._towards(min(1.0, FLOOR + 0.25 * self._energy + 0.6 * hit * energy), dt)
+
+    @property
+    def energy(self) -> float:
+        return self._energy
 
     def _towards(self, want: float, dt: float) -> None:
         since = self._t - self._rose
@@ -143,70 +147,6 @@ class ZoneSound:
         return None if zone is None else await asyncio.wait_for(zone.served(after, SPAN_S, self.rate), 2.0)
 
 
-class Rays:
-    """Rays of light, one or two zones wide, that change place on the beat."""
-
-    @staticmethod
-    def lit(at: float, zones: int) -> List[Optional[Tuple[float, int]]]:
-        """For each zone, how long its ray has been lit, in beats, and which colour it is; None in the gaps.
-        No pattern lights a zone twice within two beats."""
-        n, into, out = int(at), at % 1, []
-        pattern = n // PATTERN_BEATS % 4
-        there = n % (2 * zones - 2)
-        there = min(there, 2 * zones - 2 - there)
-        for i in range(zones):
-            ray = None
-            if pattern == 0:                            # every other zone, swapping
-                ray = (into, i // 2 + n) if i % 2 == n % 2 else None
-            elif pattern == 1:                          # bursts from the middle
-                away = abs(i - zones // 2)
-                since = at % 2 - 0.4 * away
-                ray = (since, n // 2 + away) if 0 <= since < 1 else None
-            elif pattern == 2:                          # chases
-                ray = (into, (i - n) // 3) if (i - n) % 3 == 0 else None
-            elif i in (there, zones - 1 - there):       # sweeps from both ends
-                ray = (into, n + (i == there))
-            out.append(ray)
-        return out
-
-    @staticmethod
-    def palette(preset: str) -> List[tuple]:
-        """The preset's colours without repeats in a row, which would merge two rays."""
-        colours = hue_presets.palette(preset)
-        return [c for i, c in enumerate(colours) if c != colours[i - 1]]
-
-    @classmethod
-    def colours(cls, at: float, zones: int, preset: str, brightness: float) -> List[tuple]:
-        """(level, x, y) for each zone."""
-        palette, out = cls.palette(preset), []
-        for ray in cls.lit(at, zones):
-            since, colour = ray or (0, 0)
-            level = (1 - 0.6 * min(1, since)) if ray else GAP
-            out.append((level * brightness, *hue_stream.rgb_xy(*palette[colour % len(palette)])))
-        return out
-
-
-class Calm:
-    """Holds back any zone that would flash more than three times a second, whatever asks for it."""
-
-    def __init__(self):
-        self._last: Dict[int, float] = {}
-        self._rose: Dict[int, float] = {}
-
-    def hold(self, zones: List[tuple], now: float) -> List[tuple]:
-        out = []
-        for i, (level, x, y) in enumerate(zones):
-            last = self._last.get(i, level)
-            if level - last >= RISE:
-                if now - self._rose.get(i, -math.inf) < RISE_GAP_S:
-                    level = last
-                else:
-                    self._rose[i] = now
-            self._last[i] = level
-            out.append((level, x, y))
-        return out
-
-
 class Listening:
     """The beat of what a zone plays: a tracker for each track, kept ahead of what is heard."""
 
@@ -216,6 +156,7 @@ class Listening:
         self._next: Optional[int] = None                # the first sample not yet taken
         self._starts: List[int] = []                    # where tracks begin, those still ahead included
         self._heard: Optional[Tuple[float, int]] = None
+        self._loud: deque = deque(maxlen=int((LOUD_KEPT_S + 10) / LOUD_S))
         self.task = asyncio.create_task(self._run())
 
     async def _run(self) -> None:
@@ -239,6 +180,7 @@ class Listening:
         if block is None:
             return False
         end = first + len(block)
+        self._measure(first, block)
         cuts = [first, *(s for s in self._starts if first < s < end), end]
         if not self._trackers or first != self._next or first in self._starts:
             self._trackers = self._trackers[-2:] + [BeatTracker(self.sound.rate, first)]
@@ -262,6 +204,61 @@ class Listening:
         beat = tracker.at(sample) if tracker else None
         return beat and Beat(beat.at * tracker.times, beat.bpm * tracker.times)
 
+    def bar(self, ahead_s: float = 0.0) -> Optional[Tuple[float, float]]:
+        """As beat(), counted so that a bar starts at every multiple of four."""
+        tracker, sample = self._track(ahead_s)
+        beat = tracker.at(sample) if tracker else None
+        return beat and ((beat.at - tracker.one) * tracker.times, beat.bpm * tracker.times)
+
+    def _measure(self, first: int, block: np.ndarray) -> None:
+        step = int(LOUD_S * self.sound.rate)
+        while self._loud and self._loud[-1][0] >= first:        # replaced by a skip
+            self._loud.pop()
+        mono = block.mean(axis=1)
+        for i in range(0, len(mono), step):
+            self._loud.append((first + i, float(np.sqrt(np.mean(mono[i:i + step] ** 2)))))
+
+    def full(self, ahead_s: float = 0.0) -> float:
+        """How loud the music about to be heard is, against its loudest of late, 0-1. None at all
+        until the count is settled: a slow track may at first be taken for one twice as fast."""
+        n, tracker = int(LOUD_OVER_S / LOUD_S), self._track(ahead_s)[0]
+        if tracker is None or not (tracker.corrected or tracker.settled >= SETTLED) or len(self._loud) < n:
+            return 0.0
+        at, heard = self._heard
+        now = heard + (time.monotonic() - at + ahead_s) * self.sound.rate
+        when, loud = np.array(self._loud).T
+        means = np.convolve(loud, np.ones(n) / n, "valid")      # each over what follows it
+        here = means[min(len(means) - 1, int(np.searchsorted(when, now)))]
+        best = means[when[:len(means)] > now - LOUD_KEPT_S * self.sound.rate].max(initial=1e-6)
+        return min(1.0, float(here / best)) if here > QUIET else 0.0
+
+    def this_is_one(self) -> None:
+        """The beat now heard starts a bar, until the track ends."""
+        tracker, sample = self._track()
+        beat = tracker.at(sample) if tracker else None
+        if beat is None:
+            raise ValueError("No beat has been found yet")
+        tracker.one, tracker.told = round(beat.at * tracker.times) / tracker.times, True
+
+    def tap(self, taps: List[float]) -> None:
+        """taps: seconds, the last one now. The tempo until the track ends, its first tap the start of a bar."""
+        if len(taps) < TAPS or not all(map(math.isfinite, taps)) or any(b <= a for a, b in zip(taps, taps[1:])):
+            raise ValueError(f"Tap at least {TAPS} times")
+        gap, first = np.polyfit(np.arange(len(taps)), np.array(taps) - taps[-1], 1)
+        bpm = 60 / gap
+        if not SLOWEST_BPM <= bpm <= FASTEST_BPM:
+            raise ValueError("That is too slow or too fast to follow")
+        tracker, sample = self._track()
+        if tracker is None:
+            raise ValueError("Nothing is heard yet")
+        found = tracker.at(sample) if tracker.tapped is None else None
+        for times in (1.0, 0.5, 2.0) if found else ():
+            if abs(bpm / (found.bpm * times) - 1) < TAP_NEAR:
+                tracker.times, tracker.corrected = times, True      # the found beat keeps better time than a finger
+                return
+        tracker.tapped = ((sample - tracker.start) / self.sound.rate + float(first), float(gap))
+        tracker.times, tracker.one, tracker.told, tracker.corrected = 1.0, 0.0, True, True
+
     def correct(self, times: float) -> None:
         """Count this track's beat at half or double."""
         tracker, beat = self._track()[0], self.beat()
@@ -269,7 +266,7 @@ class Listening:
             raise ValueError("No beat has been found yet")
         if times not in (0.5, 2) or not SLOWEST_BPM <= beat.bpm * times <= FASTEST_BPM:
             raise ValueError("The beat can't be counted that way")
-        tracker.times *= times
+        tracker.times, tracker.corrected = tracker.times * times, True
 
 
 class Turn:
@@ -295,7 +292,7 @@ class Follower:
         self.dismissed = self.put_back = False
         self.tv, self.quiet, self.nudge = False, asyncio.Event(), asyncio.Event()
         self._counter = 0
-        self.effect, self.calm = Effect(hub.sound.rate), Calm()
+        self.effect, self.calm, self.desk = Effect(hub.sound.rate), Calm(), Desk()
         self.task = asyncio.create_task(self._run())
 
     def over(self) -> bool:
@@ -384,17 +381,21 @@ class Follower:
             cfg = self.hub.cfg[self.ieee]
             # A colour is seen once it has been sent and is half faded in.
             ahead = (self._typical_ms() + 500 / RATE - cfg["offset_ms"]) / 1000
-            self.effect.step(await self.hub.sound.heard(ahead), (start - before) / scale)
-            before = start
-            lit, wait = None, scale / RATE
-            beat = self.hub.listen(self.session).beat(ahead) if cfg["look"] == "disco" else None
-            if beat is not None and not self.effect.silent:
-                at, bpm = (beat.at / 2, beat.bpm / 2) if beat.bpm > RAYS_BPM else beat
-                lit = Rays.colours(at, len(addresses), cfg["preset"], self.brightness)
-                # The next frame waits for the beat when it is nearly due, so the rays change on it.
-                left = (1 - at % 1) * 60 / bpm
-                wait = left + 0.002 if wait <= left < 2 * wait else wait
-            lit = self.calm.hold(lit or self.effect.colours(cfg["preset"], len(addresses), self.brightness), clock())
+            dt, before = (start - before) / scale, start
+            self.effect.step(await self.hub.sound.heard(ahead), dt)
+            wait = scale / RATE
+            if self.on_desk():
+                ears = self.hub.listen(self.session)
+                moment = None if self.effect.silent else ears.bar(ahead)
+                self.desk.turn({k: cfg[k] for k in light_shows.FIELDS}, moment, lambda: ears.full(ahead), dt)
+                lit = self._desk_colours(len(addresses), moment, dt)
+                if moment:
+                    # The next frame waits for the beat when it is nearly due, so the rays change on it.
+                    left = (1 - moment[0] % 1) * 60 / moment[1]
+                    wait = left + 0.002 if wait <= left < 2 * wait else wait
+            else:
+                lit = self.effect.colours(cfg["preset"], len(addresses), self.brightness)
+            lit = self.calm.hold(lit, clock())
             zones = [(a, *z) for a, z in zip(addresses, lit)]
             if zones != last or start - shown >= SAME_FRAME_S * scale:
                 self._counter += 1
@@ -417,6 +418,17 @@ class Follower:
                 mapped = clock()
             await asyncio.sleep(max(0.005, start + wait - clock()))
 
+    def on_desk(self) -> bool:
+        return self.hub.cfg.get(self.ieee, {}).get("look") == "disco" or self.desk.mode is not None
+
+    def _desk_colours(self, zones: int, moment, dt: float) -> List[tuple]:
+        desk = self.desk
+        # Without a beat, a pace set by hand still moves with the bass; Auto takes the music for a gentle one.
+        gentle = desk.flash < 0.02 if desk.flash is not None else desk.pace == "glide" or desk.pace == "auto" and EqChain is not None
+        if self.effect.silent or moment is None and not gentle:
+            return [(level * desk.gain(), x, y) for level, x, y in self.effect.colours(desk.preset, zones, self.brightness)]
+        return desk.colours(zones, self.brightness, self.effect.energy, dt)
+
     def _typical_ms(self) -> float:
         return sorted(self.times)[len(self.times) // 2] if self.times else 35.0
 
@@ -429,12 +441,14 @@ class Follower:
 
 class HueMusic:
     def __init__(self, service: Callable[[], Any], sound: Any, data_dir: Optional[str] = None, scale: float = 1.0,
-                 radio: Optional[Callable[[str], Any]] = None, ping: Optional[Callable[[str], Any]] = None):
+                 radio: Optional[Callable[[str], Any]] = None, ping: Optional[Callable[[str], Any]] = None,
+                 library: Optional[light_shows.Library] = None):
         self._service, self.sound, self.scale = service, sound, scale
+        self.library = library or light_shows.Library(data_dir)
         self.radio = radio or (lambda ieee: hue_stream.StripRadio(self._service(), ieee))
         self.ping = ping or (lambda ieee: hue_stream.ordinary_ping(self._service(), ieee))
         self._file = Path(data_dir or os.environ.get("ZMM_DATA_DIR", "./data")) / "hue_music.json"
-        self.cfg: Dict[str, Dict[str, Any]] = {}       # strip -> zone, look, preset, offset_ms; ended; before
+        self.cfg: Dict[str, Dict[str, Any]] = {}       # strip -> zone, look, offset_ms, a show; ended; before
         self.followers: Dict[str, Follower] = {}
         self.session: Optional[Tuple[str, str]] = None
         self._dismissed: Dict[str, Any] = {}           # strip -> the session it was dismissed from
@@ -467,8 +481,10 @@ class HueMusic:
     async def open(self) -> None:
         with contextlib.suppress(OSError, ValueError):
             for ieee, c in json.loads(self._file.read_text()).items():
-                if c.get("zone") and c.get("preset") in hue_presets.PRESETS:
-                    self.cfg[ieee] = {"offset_ms": 0, "look": LOOKS[0], **c}
+                if c.get("zone"):
+                    if hue_presets.find(c.get("preset")) is None:
+                        c["preset"] = "party"
+                    self.cfg[ieee] = {"offset_ms": 0, "look": LOOKS[0], **light_shows.DEFAULT, **c}
         self._dismissed = {i: None for i, c in self.cfg.items() if c.get("ended")}
         self._left = {i: c["before"] for i, c in self.cfg.items() if c.get("before")}
         self._opened = time.monotonic()
@@ -513,7 +529,7 @@ class HueMusic:
             self.session = now
             for f in self.followers.values():
                 f.wake()
-        if not any(self.cfg.get(i, {}).get("look") == "disco" and not f.tv and not f.over() for i, f in self.followers.items()):
+        if not any(f.on_desk() and not f.tv and not f.over() for f in self.followers.values()):
             self._stop_listening()
         since = (time.monotonic() - self._opened) / self.scale
         for ieee, cfg in list(self.cfg.items()):
@@ -559,23 +575,30 @@ class HueMusic:
         doing = ("off" if cfg is None else "tv" if f and f.tv or ieee in self._tv else "following" if f
                  else "ended" if self.session and self.session[0] == cfg["zone"] and ieee in self._dismissed else "waiting")
         out = {"zones": self.sound.zones(), "doing": doing, "max_offset_ms": MAX_OFFSET_MS,
-               "presets": [{"id": k, "name": v["name"], "colours": v["colours"]} for k, v in hue_presets.PRESETS.items()],
-               **{k: (cfg or {}).get(k) for k in ("zone", "look", "preset", "offset_ms")}}
-        if doing == "following" and cfg["look"] == "disco":
-            beat = self._listening.beat() if self._listening else None
-            out.update(bpm=beat and round(beat.bpm), finds_beat=EqChain is not None)
+               "presets": hue_presets.listed(), "pattern_names": [{"id": k, "name": v} for k, v in light_shows.PATTERNS.items()],
+               "paces": light_shows.PACES, "beat_choices": light_shows.BEATS, "dj": None,
+               "shows": [{"id": k, **v} for k, v in self.library.shows.items()],
+               **{k: {**light_shows.DEFAULT, **(cfg or {})}.get(k) for k in ("zone", "look", "offset_ms", *light_shows.FIELDS)}}
+        out["show"] = next((s["id"] for s in out["shows"] if cfg and all(s[k] == out[k] for k in light_shows.FIELDS)), None)
+        if doing == "following" and f.on_desk():
+            bar = self._listening.bar() if self._listening else None
+            out.update(bpm=bar and round(bar[1]), bar=bar and bar[0], stride=f.desk.stride, finds_beat=EqChain is not None)
+            if f.desk.mode:
+                out["dj"] = {**f.desk.status(), "brightness": round((f.brightness or 1) * 100)}
         if f:
             out.update(problem=f.problem, sent=f.sent, failed=f.failed, send=hue_stream.spread(list(f.times)),
                        others=hue_stream.spread(list(f.pings)))
         return out
 
-    async def set(self, ieee: str, zone: str, preset: str, offset_ms: int, look: str = LOOKS[0]) -> None:
+    async def set(self, ieee: str, zone: str, preset: str, offset_ms: int, look: str = LOOKS[0], show: Optional[Dict[str, Any]] = None) -> None:
+        """show: whichever of pace, beats, patterns and shuffle are to change."""
         self.radio(ieee)                # raises for anything but a strip
         if zone not in {z["id"] for z in self.sound.zones()}:
             raise ValueError("No such zone")
-        if preset not in hue_presets.PRESETS or abs(offset_ms) > MAX_OFFSET_MS or look not in LOOKS:
-            raise ValueError("No such look, colours or timing")
-        self.cfg[ieee] = {**self.cfg.get(ieee, {}), "zone": zone, "look": look, "preset": preset, "offset_ms": offset_ms}
+        if abs(offset_ms) > MAX_OFFSET_MS or look not in LOOKS:
+            raise ValueError("No such look or timing")
+        show = light_shows.check({**light_shows.DEFAULT, **self.cfg.get(ieee, {}), **(show or {}), "preset": preset})
+        self.cfg[ieee] = {**self.cfg.get(ieee, {}), "zone": zone, "look": look, "offset_ms": offset_ms, **show}
         self._save()
         self._forgive(ieee)             # asked for now, so it needn't wait for the zone's next start
         if ieee in self.followers:
@@ -586,6 +609,58 @@ class HueMusic:
         if self.status(ieee).get("bpm") is None:
             raise ValueError("No beat has been found yet")
         self._listening.correct(times)
+
+    def delete_set(self, key: str) -> None:
+        presets = hue_presets.get_hue_presets()
+        playing = [c.get("preset") for c in self.cfg.values()] + [f.desk.preset for f in self.followers.values()]
+        self.library.delete_set(key, playing + [p.cfg["preset"] for p in (presets.players.values() if presets else ())])
+
+    def dj(self, ieee: str, do: Dict[str, Any]) -> None:
+        """One or more of the DJ page's controls (docs/hue-sync.md, "DJ mode")."""
+        f = self.followers.get(ieee)
+        if do.get("leave"):
+            return f.desk.leave() if f else None
+        if f is None or f.tv or f.over():
+            raise ValueError("Play something in the strip's zone first")
+        desk = f.desk
+        desk.seen = time.monotonic()
+        if "mode" in do:
+            if do["mode"] not in ("cue", "auto"):
+                raise ValueError("No such mode")
+            desk.mode = do["mode"]
+        if desk.mode is None:
+            raise ValueError("DJ mode isn't open")
+        for what, value in (do.get("cue") or {}).items():
+            if what == "show":
+                value = {"id": value, **self.library.show(value)}
+            elif not (what == "preset" and hue_presets.find(value) or what == "pattern" and value in light_shows.PATTERNS):
+                raise ValueError("No such pattern or colours")
+            desk.cue(what, value)
+        if do.get("next"):
+            desk.next()
+        for what in ("hold", "blackout"):
+            if what in do:
+                setattr(desk, what, bool(do[what]))
+        if "build" in do:
+            if do["build"] and self.status(ieee).get("bpm") is None:
+                raise ValueError("A build-up needs a beat, and none has been found yet")
+            desk.build = -1 if do["build"] else None
+        if "flash" in do:
+            desk.flash = None if do["flash"] is None else min(1.0, max(0.0, float(do["flash"])))
+        if "brightness" in do:
+            f.brightness = min(1.0, max(0.01, float(do["brightness"]) / 100))
+        if do.get("one") or do.get("taps"):
+            if self._listening is None:
+                raise ValueError("Nothing is heard yet")
+            if do.get("one"):
+                self._listening.this_is_one()
+            else:
+                self._listening.tap([float(t) for t in do["taps"]])
+
+    def dj_seen(self, ieee: str) -> Dict[str, Any]:
+        if ieee in self.followers:
+            self.followers[ieee].desk.seen = time.monotonic()
+        return self.status(ieee)
 
     async def forget(self, ieee: str) -> None:
         """The strip follows nothing, and is as it was. During TV sync, that is done when the TV ends."""

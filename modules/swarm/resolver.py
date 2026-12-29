@@ -37,6 +37,7 @@ from modules.swarm.capabilities import (
     option_slug,
     param_display,
     resolve_param,
+    switchable_kind,
 )
 
 logger = logging.getLogger("modules.swarm.resolver")
@@ -315,10 +316,18 @@ def _profile_capabilities(dev: Any, ieee: str) -> List[str]:
     return caps
 
 
+def described_capabilities(ieee: str, dev: Any) -> List[str]:
+    """What the device's stack and its profile say it is, unfolded."""
+    return _declared_capabilities(dev) + _profile_capabilities(dev, ieee)
+
+
 def device_capabilities(ieee: str, dev: Any, state: Dict[str, Any],
                         commands: Optional[Dict[str, List[Dict[str, Any]]]] = None,
-                        unproven: Optional[List[str]] = None) -> List[str]:
+                        unproven: Optional[List[str]] = None,
+                        described_by: Optional[List[str]] = None) -> List[str]:
     """Canonical capability ids for one device, from every available source.
+
+    `described_by` is described_capabilities()'s answer, when already in hand.
 
     `unproven`, when a list is passed, collects capabilities that were declared
     and then dropped because the device reports none of their attributes. They
@@ -332,7 +341,8 @@ def device_capabilities(ieee: str, dev: Any, state: Dict[str, Any],
     # do. Guessing actuation from its command list is a fallback for devices
     # nothing has described — an unprofiled Tuya socket — not a second opinion
     # to hold against a stack that has already applied its quirks.
-    described_by = _declared_capabilities(dev) + _profile_capabilities(dev, ieee)
+    if described_by is None:
+        described_by = described_capabilities(ieee, dev)
     # A worker says only that it is one; what it offers depends on its type.
     if "worker" in described_by:
         folded = WORKER_TYPE_CAPABILITY.get(str(getattr(dev, "type", "") or ""))
@@ -704,7 +714,8 @@ def describe_device(ieee: str, dev: Any, name: Optional[str] = None,
     device_name = name or getattr(dev, "friendly_name", None) or ieee
     commands = _command_index(dev)
     unproven: List[str] = []
-    caps = device_capabilities(ieee, dev, state, commands, unproven)
+    described_by = described_capabilities(ieee, dev)
+    caps = device_capabilities(ieee, dev, state, commands, unproven, described_by)
 
     triggers: List[Dict[str, Any]] = []
     conditions: List[Dict[str, Any]] = []
@@ -738,7 +749,7 @@ def describe_device(ieee: str, dev: Any, name: Optional[str] = None,
         "scope": scope,
         # Modelled rather than measured; a real sensor for the same slot wins.
         "estimated": bool(getattr(dev, "estimated", False)),
-        "device_class": classify(caps),
+        "device_class": classify(caps, switchable_kind(described_by)),
         "capabilities": caps,
         # Declared and then dropped because nothing backs it — see
         # device_capabilities().

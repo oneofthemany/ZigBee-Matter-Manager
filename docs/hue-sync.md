@@ -20,7 +20,10 @@ has to stay, unless the lights are one Play gradient strip: then
 | `data/hue_presets.json` | the preset that is playing, and how the strip was before it |
 | `modules/hue_music.py`, `static/js/hue-music.js` | the strip [following music](#following-music) |
 | `modules/beat_tracker.py` | [finding the beat](#finding-the-beat) |
-| `data/hue_music.json` | the zone, look, colours and timing each strip follows |
+| `modules/light_shows.py` | patterns, your own colour sets and saved [shows](#light-shows) |
+| `modules/light_desk.py`, `static/js/hue-dj.js` | plays a show on the beat; [DJ mode](#dj-mode); the flash limit |
+| `data/light_shows.json` | your colour sets and shows, for the whole house |
+| `data/hue_music.json` | the zone, look, timing and show of each strip |
 | `modules/hue_stream.py`, `static/js/hue-stream-test.js` | the [strip speed test](#strip-speed-test) |
 | `data/huesync_devices.json` | on or off, and the boxes |
 | `config/secrets.yaml` → `huesync` | each box's access key (0600) |
@@ -150,8 +153,9 @@ keys. Nothing there means the box never reached the hub: check the firewall.
 ## Colour presets
 
 A Hue Play gradient strip joined to ZMM (LCX001 to LCX003) has **Colour presets** on its
-**Control** tab: Rainbow, Halloween, New Year, Sparkle, Christmas, Fire, Ocean, Sunset and Party.
-Anyone who may control the strip can use them; no sync box is needed.
+**Control** tab, under **Light**: Rainbow, Halloween, New Year, Sparkle, Christmas, Fire, Ocean, Sunset and Party.
+[Colour sets of your own](#your-own-colours) are there too. Anyone who may control the strip can use
+them; no sync box is needed.
 
 - **Motion** on: the colours travel round the strip, once in 60, 20 or 7 seconds (slow, medium,
   fast), and some presets shimmer. Off: the same colours, still.
@@ -176,20 +180,18 @@ The gradient message follows
 
 A strip can follow the music of an [OpenZone](open-zone.md) zone, whatever the zone plays. A zone
 can be a single speaker; music cast straight to a speaker, outside a zone, isn't followed. Choose
-the zone under **Music** on the strip's **Control** tab. From then on the strip follows whenever
+the zone on the strip's **Control** tab, under **Music**. From then on the strip follows whenever
 that zone plays, and goes back to how it was, off included, when the zone stops or pauses. If the
 strip was off, the music switches it on.
 
 - **Look** is Disco or Pulse.
-  - **Disco**: rays in neighbouring colours that change place on the beat, nearly dark between them.
-    Swaps, bursts from the middle, chases and sweeps take turns, 16 beats each. While no beat is
-    known, or the music has none, the strip pulses instead. Above 180 BPM the rays change every
-    second beat.
+  - **Disco**: rays in neighbouring colours that change place on the beat, nearly dark between them,
+    or colours that glide. How is up to its [show](#light-shows).
   - **Pulse**: the whole strip brightens with the bass, and the colours travel round it faster when
     the music is fuller: once a minute at the calmest, once in 7 seconds at the most.
 - **BPM** is what ZMM found for the track being heard. **Half** and **Double** correct it until the
   track ends: a beat finder can't always tell 70 from 140.
-- **Colours** are those of any preset. The strip's ordinary **brightness** slider sets the most it
+- **Colours** are those of any preset or of [your own](#your-own-colours). The strip's ordinary **brightness** slider sets the most it
   reaches.
 - **Timing** makes the lights earlier or later in steps of 25 ms, up to 500. ZMM already allows for
   how long the radio takes, so change it only if the lights look out.
@@ -201,13 +203,63 @@ the zone next starts; pressing the zone starts it again at once.
 **TV sync goes first, then music, then a preset.** Each comes back when the one above it ends, if
 it is still wanted.
 
-No part of the strip flashes more than three times in a second. Between beats Pulse dims the strip
+No part of the strip flashes more than three times in a second, whatever is set or pressed; a slow
+rise in brightness counts too. Between beats Pulse dims the strip
 but never to dark. Loudness is judged against the last half minute, so a quiet passage is calm.
 The strip gets at most 15 messages a second; when the radio is slow, late ones are dropped, not
 queued. The card shows how long other Zigbee devices take to answer meanwhile.
 
 OpenZone only copies a short piece of the sound it is playing, on its own thread, and only while a
 strip follows; everything else happens outside it ([open-zone.md A.1](open-zone.md#a1-threading)).
+
+### Light shows
+
+With Disco, the Music tab also sets the show:
+
+- **Flashes**: **Glide** never flashes; the colours melt along the strip, once round in 32 beats.
+  Otherwise the rays change place every 4 beats, every 2 or every beat; above 180 BPM never more than
+  every second beat. **Auto** goes by the music, from the start of a bar: it glides below 90 BPM or
+  while the music is under half of its loudest in the last 90 seconds, flashes every 2 beats up to
+  120, and every beat above that once the music is at three quarters. It glides until the tempo is
+  sure, about 12 beats into a track.
+- **Beats before the pattern changes**: 1, 2, 4, 8, 16, 32 or never.
+- **Patterns**: swap, burst (from the middle), chase and sweep. Untick those you don't want; the
+  arrows set their order, and **Shuffle** mixes them.
+- **Shows**: **Save this as a show** keeps flashes, beats, patterns and colours under a name, and one
+  press brings them back. A show doesn't hold the zone or the timing.
+
+Without a beat, Auto glides, and flashes set by hand become a pulse with the bass. Without the
+`zmm_eq` wheel the strip always pulses.
+
+### Your own colours
+
+**New colours** or **Copy** under Colours opens an editor: a name and 2 to 7 colours. The set appears
+beside the presets, with music and without. Renaming one changes it everywhere. A set that a strip or
+show uses can't be deleted. Black isn't accepted: a light can't show it. Sets and shows are shared by
+the whole house, 50 of each at most, and are in the backup.
+
+### DJ mode
+
+**DJ mode** on the Music tab opens a full-screen desk while the zone plays. It changes nothing that
+is saved: **Leave** goes back to the strip's own show.
+
+- **Autopilot**, which it opens in, runs the show from the music: patterns in turn, pace as in Auto,
+  and new colours every 16 bars, from your own sets and Party, Rainbow, Sunset, Ocean and Fire. A pad
+  you press takes over for one turn, or for as long as **Hold** is on.
+- **Cue** changes nothing until you press a pad.
+- **Pads** for every pattern, colour set and show. A pressed one is outlined, waits, and starts on
+  the first beat of the next bar. Press it again to take it back. With no beat known it starts at
+  once. **Next pattern** cues the one after.
+- **1 2 3 4** count the bar. ZMM works out where it starts from the kick, the snare and the bass.
+  When it is wrong, press **This is 1** on the first beat; it holds for that track.
+- **Tap tempo**: four taps or more. Near the tempo ZMM found, or its half or double, they choose
+  between those; for music without a beat they set one.
+- **Build-up**: from the next bar, four bars that flash faster and climb from 35% to full
+  brightness.
+- **Blackout**, **Flashes** and **Brightness** act at once. The Flashes fader goes from gliding to a
+  flash every beat; the button beside it hands flashes back to the pace.
+
+If the page is closed or loses the hub for 15 seconds, a blackout or build-up ends.
 
 ### Finding the beat
 
@@ -222,15 +274,19 @@ every band but the ones it listens to cut by 24 dB:
 The band whose hits are steadiest leads, the kick when in doubt, and the others confirm it. The
 spacing of the hits over the last 8 seconds gives the tempo, from 60 to 200 BPM. A grid of beats is
 laid on them and nudged twice a second, so it doesn't drift; it runs on for 10 seconds through a
-break without drums. Each track is measured afresh.
+break without drums. Each track is measured afresh. When nothing is struck on every other beat, the
+music is felt at half that tempo and is counted so, down to 30; **Half** and **Double** overrule it.
+
+The start of the bar is where kicks fall, snares don't, and the bass changes. In rock drumming the
+first and third beats can be alike, and then it can be half a bar out.
 
 ZMM listens to sound already sent to the speakers but not yet heard, so a beat is usually known
 before it is due and the colours leave early enough to land on it. The strip has seven zones and
 takes at most 15 messages a second: rays are broad, and a beat can be up to about a fifteenth of a
 second out.
 
-`tests/wifi_devices/test_beat_tracker.py` generates its own drum tracks of known tempo. It needs the
-`zmm_eq` wheel, and is skipped without it.
+`tests/wifi_devices/test_beat_tracker.py` and `test_light_shows.py` generate their own drum tracks of
+known tempo. Those parts need the `zmm_eq` wheel, and are skipped without it.
 
 ## Strip speed test
 

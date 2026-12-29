@@ -47,14 +47,24 @@ PRESETS: Dict[str, Dict[str, Any]] = {
     "party": {"name": "Party", "colours": ["#ff00a0", "#00e0ff", "#ffe000", "#8000ff", "#00ff50", "#ff3000", "#0040ff"], "twinkle": 0.3, "beat": 0.8},
 }
 BURST_FADE_S = 1.2
+OWN: Dict[str, Dict[str, Any]] = {}        # the house's own colour sets, kept by light_shows.Library
 
 
 def _rgb(colour: str) -> tuple:
     return tuple(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
 
 
+def find(preset: Any) -> Optional[Dict[str, Any]]:
+    return PRESETS.get(preset) or OWN.get(preset)
+
+
+def listed() -> List[Dict[str, Any]]:
+    return [{"id": k, "name": v["name"], "colours": v["colours"], "own": k in OWN} for k, v in (*PRESETS.items(), *OWN.items())]
+
+
 def palette(preset: str) -> List[tuple]:
-    return [_rgb(c) for c in PRESETS[preset]["colours"]]
+    """Any preset's or own set's colours; one that is gone shows as Party."""
+    return [_rgb(c) for c in (find(preset) or PRESETS["party"])["colours"]]
 
 
 def along(colours: List[tuple], at: float) -> tuple:
@@ -73,7 +83,7 @@ def _wander(zone: int, t: float, beat: float) -> float:
 
 def colours(preset: str, t: float, zones: int, speed: str, brightness: float) -> List[tuple]:
     """(level, x, y) for each zone, t seconds in."""
-    p = PRESETS[preset]
+    p = find(preset) or {}
     round_strip, twinkle, burst = palette(preset), p.get("twinkle", 0), p.get("burst")
     flash, centre = 0.0, 0
     if burst:
@@ -275,7 +285,7 @@ class HuePresets:
         except (OSError, ValueError):
             return
         for ieee, cfg in stored.items():
-            if cfg.get("preset") in PRESETS and cfg.get("speed") in LAP_S and cfg.get("before"):
+            if find(cfg.get("preset")) and cfg.get("speed") in LAP_S and cfg.get("before"):
                 self._player(ieee, cfg).play(returning=True)
 
     async def close(self) -> None:
@@ -285,7 +295,7 @@ class HuePresets:
 
     def status(self, ieee: str) -> Dict[str, Any]:
         p = self.players.get(ieee)
-        out = {"presets": [{"id": k, "name": v["name"], "colours": v["colours"]} for k, v in PRESETS.items()],
+        out = {"presets": listed(),
                "speeds": list(LAP_S), "playing": None}
         if p:
             out.update(playing=p.cfg["preset"], motion=p.cfg["motion"], speed=p.cfg["speed"], problem=p.problem,
@@ -294,7 +304,7 @@ class HuePresets:
         return out
 
     async def start(self, ieee: str, preset: str, motion: bool, speed: str) -> None:
-        if preset not in PRESETS or speed not in LAP_S:
+        if find(preset) is None or speed not in LAP_S:
             raise ValueError("No such preset or speed")
         if hue_stream.test_status()["running"]:
             raise ValueError("The strip speed test is running")

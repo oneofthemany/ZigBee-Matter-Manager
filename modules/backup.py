@@ -106,6 +106,7 @@ BACKUP_MANIFEST = [
     "data/hue_bridge.json",
     "data/hue_presets.json",
     "data/hue_music.json",
+    "data/light_shows.json",
 
     "data/backup_schedule.json",
 ]

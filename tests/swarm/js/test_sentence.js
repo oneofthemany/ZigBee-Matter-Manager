@@ -150,9 +150,11 @@ section('commands');
 check('on', H.cmdPhrase({ command: 'on', target_ieee: '0xlight' }).startsWith('Turn on'));
 check('the device is named',
       H.cmdPhrase({ command: 'on', target_ieee: '0xlight' }).includes('Light - Hallway'));
-check('brightness is shown as a percentage',
-      H.cmdPhrase({ command: 'brightness', target_ieee: '0xlight', value: 128 }).includes('50%'),
-      H.cmdPhrase({ command: 'brightness', target_ieee: '0xlight', value: 128 }));
+for (const [target, value, shown] of [['0xlight', 40, ' to 40%'], ['0xlight', 127, ' to 100%'],
+                                      ['group:3', 127, ' to 50%'], ['group:3', 254, ' to 100%']]) {
+  const said = H.cmdPhrase({ command: 'brightness', target_ieee: target, value });
+  check(`brightness ${value} for ${target} reads${shown}`, said.includes(shown), said);
+}
 check('outlet 2 is annotated',
       H.cmdPhrase({ command: 'on', target_ieee: '0xlight', endpoint_id: 2 }).includes('outlet 2'));
 check('a group is not annotated with an outlet',

@@ -118,7 +118,7 @@ def _house():
          "on_1": True, "on_2": False, "brightness": 254, "brightness_1": 254,
          "level": 254, "level_1": 254, "power_1": 43.2, "power_2": 0.4,
          "current_1": 0.2, "current_2": 0.0, "voltage_1": 241, "voltage_2": 241},
-        ["on_off", "switch", "light", "level_control", "metering",
+        ["on_off", "switch", "level_control", "metering",
          "power_monitoring", "multi_endpoint", "multi_switch"],
         ONOFF + [{"command": "on", "endpoint_id": 2},
                  {"command": "off", "endpoint_id": 2},

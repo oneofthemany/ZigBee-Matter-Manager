@@ -717,8 +717,12 @@ A more advanced example using inline branching — when motion is detected, chec
 **THEN:**
 - If/Then/Else:
     - IF Kitchen Light `brightness` < `50`
-        - THEN: ⚡ Kitchen Light → brightness = 255
-        - ELSE: ⚡ Kitchen Light → brightness = 128
+        - THEN: ⚡ Kitchen Light → brightness = 100
+        - ELSE: ⚡ Kitchen Light → brightness = 50
+
+A brightness command is a percentage for a device and 0–254 for a group; the
+rule's text shows both as a percentage. The `brightness` a device *reports*, as
+in the condition above, is 0–254.
 
 ---
 
@@ -809,7 +813,7 @@ configured. Either way the produced rule is identical in shape.
 **Grounding**: every device, attribute, value and command is resolved against the
 live registry via the engine's existing metadata methods
 (`get_all_devices_summary`, `get_device_state`, `get_actuator_devices`), so
-values are never guessed. "50%" becomes the right 0–254 brightness, "motion"
+values are never guessed. "50%" becomes 50 for a device and 127 for a group, "motion"
 maps to whichever boolean attribute that specific device actually exposes, and
 so on.
 

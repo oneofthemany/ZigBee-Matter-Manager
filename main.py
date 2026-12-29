@@ -1055,11 +1055,13 @@ async def lifespan(app: FastAPI):
 
         # Before the bridge, whose TV sync makes these wait.
         from modules.hue_presets import HuePresets, set_hue_presets
+        from modules.light_shows import Library
+        light_library = Library()               # before the presets, which may play one of its colour sets
         hue_presets = HuePresets(get_zigbee_service)
         set_hue_presets(hue_presets)
         await hue_presets.open()
         from modules.hue_music import HueMusic, ZoneSound, set_hue_music
-        hue_music = HueMusic(get_zigbee_service, ZoneSound(lambda: getattr(media_service, "cast_sync", None)))
+        hue_music = HueMusic(get_zigbee_service, ZoneSound(lambda: getattr(media_service, "cast_sync", None)), library=light_library)
         set_hue_music(hue_music)
         await hue_music.open()
 
