@@ -27,7 +27,7 @@ PY_MODULES = ["test_scope_coverage", "test_scope_migration", "test_user_prefs"]
 #: the lockfile installed and runs it.
 NEEDS_FASTAPI = ["test_middleware_enforcement", "test_security_headers",
                  "test_recovery_cli", "test_csrf", "test_token_routes",
-                 "test_lock_command"]
+                 "test_lock_command", "test_lock_status"]
 
 
 def main() -> int:

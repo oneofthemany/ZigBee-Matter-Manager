@@ -371,7 +371,7 @@ def register_security_routes(app: FastAPI, get_matter_bridge=None,
         if _channel_enabled("matter"):
             mb = get_matter_bridge() if get_matter_bridge else None
             out["matter"] = {
-                "ok": bool(mb and mb.is_connected()),
+                "ok": bool(mb and mb.is_connected),
                 "locks": len(_matter_locks("nuki")),
             }
         return out
@@ -482,7 +482,7 @@ def register_security_routes(app: FastAPI, get_matter_bridge=None,
         if _yale_enabled():
             mb = get_matter_bridge() if get_matter_bridge else None
             out["matter"] = {
-                "ok": bool(mb and mb.is_connected()),
+                "ok": bool(mb and mb.is_connected),
                 "locks": len(_matter_locks("yale")),
             }
         return out
