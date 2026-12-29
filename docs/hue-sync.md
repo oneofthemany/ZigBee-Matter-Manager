@@ -19,7 +19,8 @@ has to stay, unless the lights are one Play gradient strip: then
 | `modules/hue_presets.py`, `static/js/hue-presets.js` | the strip's [colour presets](#colour-presets) |
 | `data/hue_presets.json` | the preset that is playing, and how the strip was before it |
 | `modules/hue_music.py`, `static/js/hue-music.js` | the strip [following music](#following-music) |
-| `data/hue_music.json` | the zone, colours and timing each strip follows |
+| `modules/beat_tracker.py` | [finding the beat](#finding-the-beat) |
+| `data/hue_music.json` | the zone, look, colours and timing each strip follows |
 | `modules/hue_stream.py`, `static/js/hue-stream-test.js` | the [strip speed test](#strip-speed-test) |
 | `data/huesync_devices.json` | on or off, and the boxes |
 | `config/secrets.yaml` → `huesync` | each box's access key (0600) |
@@ -179,9 +180,17 @@ the zone under **Music** on the strip's **Control** tab. From then on the strip 
 that zone plays, and goes back to how it was, off included, when the zone stops or pauses. If the
 strip was off, the music switches it on.
 
-- **Colours** are those of any preset. They travel round the strip faster when the music is
-  fuller: once a minute at the calmest, once in 7 seconds at the most.
-- **Brightness** pulses with the bass. The strip's ordinary slider sets the most it reaches.
+- **Look** is Disco or Pulse.
+  - **Disco**: rays in neighbouring colours that change place on the beat, nearly dark between them.
+    Swaps, bursts from the middle, chases and sweeps take turns, 16 beats each. While no beat is
+    known, or the music has none, the strip pulses instead. Above 180 BPM the rays change every
+    second beat.
+  - **Pulse**: the whole strip brightens with the bass, and the colours travel round it faster when
+    the music is fuller: once a minute at the calmest, once in 7 seconds at the most.
+- **BPM** is what ZMM found for the track being heard. **Half** and **Double** correct it until the
+  track ends: a beat finder can't always tell 70 from 140.
+- **Colours** are those of any preset. The strip's ordinary **brightness** slider sets the most it
+  reaches.
 - **Timing** makes the lights earlier or later in steps of 25 ms, up to 500. ZMM already allows for
   how long the radio takes, so change it only if the lights look out.
 - **Nothing** stops following.
@@ -192,13 +201,36 @@ the zone next starts; pressing the zone starts it again at once.
 **TV sync goes first, then music, then a preset.** Each comes back when the one above it ends, if
 it is still wanted.
 
-Brightness never rises more than three times in a second, and between beats the strip dims but
-doesn't go dark. Loudness is judged against the last half minute, so a quiet passage is calm.
+No part of the strip flashes more than three times in a second. Between beats Pulse dims the strip
+but never to dark. Loudness is judged against the last half minute, so a quiet passage is calm.
 The strip gets at most 15 messages a second; when the radio is slow, late ones are dropped, not
 queued. The card shows how long other Zigbee devices take to answer meanwhile.
 
 OpenZone only copies a short piece of the sound it is playing, on its own thread, and only while a
 strip follows; everything else happens outside it ([open-zone.md A.1](open-zone.md#a1-threading)).
+
+### Finding the beat
+
+ZMM's own equaliser (`zmm_eq`) isolates it, on private copies of the sound: the zone's EQ, which
+shapes what the speakers play, is never touched. Each copy goes through the equaliser twice with
+every band but the ones it listens to cut by 24 dB:
+
+1. the kick, at 62 and 125 Hz;
+2. 250, 500 and 1000 Hz in turn, where a muddy kick may stand out more;
+3. the snare, at 2000 and 4000 Hz, when the kick is buried or off the beat.
+
+The band whose hits are steadiest leads, the kick when in doubt, and the others confirm it. The
+spacing of the hits over the last 8 seconds gives the tempo, from 60 to 200 BPM. A grid of beats is
+laid on them and nudged twice a second, so it doesn't drift; it runs on for 10 seconds through a
+break without drums. Each track is measured afresh.
+
+ZMM listens to sound already sent to the speakers but not yet heard, so a beat is usually known
+before it is due and the colours leave early enough to land on it. The strip has seven zones and
+takes at most 15 messages a second: rays are broad, and a beat can be up to about a fifteenth of a
+second out.
+
+`tests/wifi_devices/test_beat_tracker.py` generates its own drum tracks of known tempo. It needs the
+`zmm_eq` wheel, and is skipped without it.
 
 ## Strip speed test
 

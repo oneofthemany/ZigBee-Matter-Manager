@@ -2758,6 +2758,22 @@ class OpenZone:
         n0 = int((time.monotonic() - self._epoch - lag + ahead_s) * RATE)
         return src.peek(n0, frames) if n0 >= max(0, src.earliest_sample()) else None
 
+    async def served(self, after: Optional[int], past_s: float, frames: int):
+        """(first sample, frames, the sample being heard, where the track begins): sound for an observer that
+        works ahead of the speakers. Only what a device was already sent, which no skip or crossfade can
+        change. after: the sample to go on from, or None to begin past_s before what is heard. On this loop,
+        as `hearing`."""
+        src = self._source
+        if not self.running or self._preroll or src is None:
+            return None
+        lag = self._target_lag if self._target_lag is not None else getattr(src, "delay_s", 0.0)
+        heard = int((time.monotonic() - self._epoch - lag) * RATE)
+        first = max(0, src.earliest_sample(), heard - int(past_s * RATE) if after is None else after)
+        head = self._reader_head()
+        n = min(frames, int(heard if head is None else max(head, heard)) - first)
+        origin = getattr(src, "item_origin_s", lambda: None)()
+        return first, src.peek(first, n) if n > 0 else None, heard, None if origin is None else round(origin * RATE)
+
     def _sample_row(self, st: _Stream, kind: str, lag: Optional[float] = None,
                     error: Optional[float] = None) -> dict:
         return {"session_id": self._session_id,

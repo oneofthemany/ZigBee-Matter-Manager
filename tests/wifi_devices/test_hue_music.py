@@ -25,6 +25,7 @@ from modules import hue_stream as S
 from modules.media.cast_sync import OpenZone
 from modules.media.sync_source import RATE as HZ, _Ring
 from modules.media.zone_loop import ZoneLoop
+from beat_tracks import track
 from test_hue_presets import BEFORE, SCALE, STRIP, Strip, _levels, _ping, until
 
 DT = 1 / M.RATE
@@ -96,13 +97,16 @@ class Source:
 
 class Engine:
     """Only what ZoneSound reads, and the real `hearing`; anything else fails."""
-    hearing = OpenZone.hearing
+    hearing, served = OpenZone.hearing, OpenZone.served
 
     def __init__(self):
         self._groups = {"z1": {"name": "Lounge"}, "z2": {"name": "Kitchen"}}
         self.running, self._active_group, self._session_id, self._preroll = False, "", "", False
         self._epoch, self._target_lag, self._source = 0.0, 6.0, Source(drums(120, 30))
         self._n = 0
+
+    def _reader_head(self):
+        return int((time.monotonic() - self._epoch - 3.5) * HZ)          # 2.5 s before it is heard
 
     def play(self, zone="z1"):
         self._n += 1
@@ -179,7 +183,7 @@ async def _following(c: Checker) -> None:
         strip, e = Strip(), Engine()
         hub, _, dev = _hub(tmp, strip, e)
         await hub.open()
-        for args in (("nope", "party", 0), ("z1", "disco", 0), ("z1", "party", 501)):
+        for args in (("nope", "party", 0), ("z1", "disco", 0), ("z1", "party", 501), ("z1", "party", 0, "strobe")):
             try:
                 await hub.set(STRIP, *args)
                 c.check(f"{args} refused", False)
@@ -262,7 +266,7 @@ async def _on_the_beat(c: Checker) -> None:
         hub.scale = 1.0
         e.play()
         await hub.open()
-        await hub.set(STRIP, "z1", "party", 0)
+        await hub.set(STRIP, "z1", "party", 0, "pulse")
         await until(lambda: at)
         await asyncio.sleep(6)
         c.check("at most fifteen a second", len(at) <= (at[-1][0] - at[0][0]) * M.RATE + 2, len(at))
@@ -273,6 +277,92 @@ async def _on_the_beat(c: Checker) -> None:
         took, n = 0.2, len(at)
         await asyncio.sleep(1.5)
         c.check("a slow radio gets fewer, not a queue", 4 <= len(at) - n <= 9, len(at) - n)
+        await hub.close()
+
+
+def _rays(c: Checker) -> None:
+    c.section("the rays")
+    beats = lambda first, n=16: [M.Rays.lit(first + i + 0.01, 7) for i in range(n)]
+    where = lambda first: [tuple(i for i, z in enumerate(b) if z) for b in beats(first)]
+    c.check("every other zone, swapping on the beat", where(0)[:3] == [(0, 2, 4, 6), (1, 3, 5), (0, 2, 4, 6)])
+    c.check("bursts from the middle", [tuple(i for i, z in enumerate(M.Rays.lit(16 + a, 7)) if z) for a in (0.1, 0.5, 0.9, 1.5)] == [(3,), (2, 3, 4), (1, 2, 3, 4, 5), (0, 1, 5, 6)])
+    c.check("chases", where(32)[:3] == [(2, 5), (0, 3, 6), (1, 4)])
+    c.check("sweeps from both ends", where(48)[:4] == [(0, 6), (1, 5), (2, 4), (3,)])
+    c.check("each for 16 beats, then round again", where(64) == where(0))
+    ok = True
+    for preset in M.hue_presets.PRESETS:
+        colours = M.Rays.palette(preset)
+        for n in range(64):
+            rays = [colours[z[1] % len(colours)] for z in M.Rays.lit(n + 0.01, 7) if z]
+            ok &= len(rays) == 1 or n // 16 == 1 or all(a != b for a, b in zip(rays, rays[1:]))
+    c.check("neighbouring rays differ in colour, in every preset", ok)
+    zones = M.Rays.colours(0.01, 7, "party", 0.5)
+    c.check("nearly dark between, and no brighter than the slider", all(z[0] <= 0.5 for z in zones) and max(z[0] for z in zones[1::2]) < 0.03)
+    worst = 0
+    for bpm in (60, 97, 128, 174, 180, 200, 240, 600):
+        calm, seen = M.Calm(), []
+        for i in range(20 * M.RATE):
+            at = i * DT * bpm / 60 / (2 if bpm > M.RAYS_BPM else 1)
+            seen.append([z[0] for z in calm.hold(M.Rays.colours(at, 7, "party", 1.0), i * DT)])
+        worst = max(worst, *(flashes([s[z] for s in seen]) for z in range(7)))
+    c.check("no zone flashes more than three times a second at any tempo", worst <= 3, worst)
+    calm, seen = M.Calm(), []
+    for i in range(300):
+        seen.append(calm.hold([(i % 2, 0.3, 0.3)], i * DT)[0][0])
+    c.check("nor whatever else asks for it", 1 <= flashes(seen) <= 3)
+
+
+async def _disco(c: Checker) -> None:
+    c.section("rays on the beat, in real time")
+    if M.EqChain is None:
+        return print("  skipped (no zmm_eq wheel)")
+    with tempfile.TemporaryDirectory() as tmp:
+        strip, e, at, plain = Strip(), Engine(), [], None
+        # Two tracks: 120 a minute, then 100 from 24 s.
+        e._source = Source(np.concatenate([track(120, 24)[0], track(100, 30, seed=2)[0]]))
+        origin = [0.0]
+        e._source.item_origin_s = lambda: origin[0]
+        plain = strip.send
+
+        async def send(command, data, ack=False):
+            await asyncio.sleep(0.035)
+            if command == S.CMD_FRAME:
+                at.append((time.monotonic(), _levels(data)))
+            await plain(command, data, ack)
+        strip.send = send
+        hub, _, _ = _hub(tmp, strip, e)
+        hub.scale = 1.0
+        e.play()                                    # 4 s in: 10 s gone, 6 s behind
+        await hub.open()
+        await hub.set(STRIP, "z1", "party", 0)
+        c.check("the beat is found at once in what was already played", await until(lambda: hub.status(STRIP).get("bpm") == 120))
+        await asyncio.sleep(0.5)
+        n = len(at)
+        await asyncio.sleep(5)
+        heard = lambda t: t - e._epoch - e._target_lag
+        lit = [(heard(t) + 0.5 / M.RATE, tuple(i for i, l in enumerate(ls) if l > 0.2 * max(ls))) for t, ls in at[n:]]
+        moved = [b[0] for a, b in zip(lit, lit[1:]) if a[1] != b[1] and b[0] < 8]
+        late = [((t + 0.25) % 0.5 - 0.25) * 1000 for t in moved]
+        c.check("rays change place on the beat", len(late) >= 5 and max(map(abs, late)) < 75, [round(x) for x in late])
+        c.check("at most fifteen frames a second", len(at) <= (at[-1][0] - at[0][0]) * M.RATE + 2)
+        hub.correct(STRIP, 0.5)
+        c.check("corrected to half", hub.status(STRIP)["bpm"] == 60)
+        for bad in (0.5 / 2, 3):
+            try:
+                hub.correct(STRIP, bad)
+                c.check(f"times {bad} refused", False)
+            except ValueError:
+                c.check(f"times {bad} refused", True)
+        # On to the last seconds of the first track; the second is served before it is heard.
+        origin[0] = 24.0
+        e._epoch -= 22.5 - heard(time.monotonic())
+        c.check("the next track is measured afresh, uncorrected", await until(lambda: hub.status(STRIP).get("bpm") == 100, 12))
+        await hub.set(STRIP, "z1", "party", 0, "pulse")
+        c.check("Pulse doesn't listen for a beat", await until(lambda: hub._listening is None) and "bpm" not in hub.status(STRIP))
+        await hub.set(STRIP, "z1", "party", 0, "disco")
+        await until(lambda: hub._listening is not None)
+        e.stop()
+        c.check("nor does anything once the zone stops", await until(lambda: hub._listening is None))
         await hub.close()
 
 
@@ -361,6 +451,9 @@ async def _restarts(c: Checker) -> None:
         await until(lambda: len(strip.frames) > 3)
         c.check("how the strip was is on disk while it follows", json.loads(file.read_text())[STRIP]["before"] == BEFORE)
         killed = file.read_text()
+        old = json.loads(killed)
+        old[STRIP].pop("look")
+        killed = json.dumps(old)                    # as saved before there were looks
         await hub.close()
         c.check("ZMM closing puts the strip back", strip.log[-1] == "restore" and not json.loads(file.read_text())[STRIP].get("before"))
         hub, _, _ = _hub(tmp, strip, e)
@@ -411,6 +504,8 @@ async def _routes(c: Checker) -> None:
         c.check("off at first, with zones and colours to choose", (r := api.get(at).json())["doing"] == "off" and len(r["zones"]) == 2 and len(r["presets"]) == 9)
         c.check("chosen", api.put(at, json={"zone": "z2", "preset": "fire", "offset_ms": 25}).json()["offset_ms"] == 25)
         c.check("nonsense refused", {api.put(at, json=b).status_code for b in ({}, {"zone": "z1"}, {"zone": "z1", "preset": "fire", "offset_ms": "x"})} == {400})
+        c.check("disco unless told otherwise", api.get(at).json()["look"] == "disco" and api.put(at, json={"zone": "z1", "preset": "fire", "look": "pulse"}).json()["look"] == "pulse")
+        c.check("no beat, nothing to correct", api.post(at + "/tempo", json={"times": 2}).status_code == 400)
         c.check("and dropped", api.delete(at).json()["zone"] is None)
     M.set_hue_music(None)
     P.set_hue_presets(None)
@@ -419,7 +514,8 @@ async def _routes(c: Checker) -> None:
 def run() -> Checker:
     c = Checker("hue_music")
     _effect(c)
-    for part in (_timing, _following, _on_the_beat, _turns, _restarts, _routes):
+    _rays(c)
+    for part in (_timing, _following, _on_the_beat, _disco, _turns, _restarts, _routes):
         asyncio.run(part(c))
     return c
 

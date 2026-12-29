@@ -384,6 +384,24 @@ Multi-room audio with the sync problem solved in the source, not the vendor's ap
 
 See **[docs/speaker_sync.md](docs/speaker_sync.md)** and **[docs/open-zone.md](docs/open-zone.md)** (the clock-discipline write-up).
 
+#### 🪩 Lights that follow the music
+
+A **Philips Hue Play gradient strip** joined to ZMM can follow whatever an OpenZone zone is playing — no Hue bridge, no sync box, no cloud.
+
+- **Disco** — rays of alternating colours that change place on the beat, with near-darkness between them. Swaps, bursts from the middle, chases and sweeps take turns
+- **Pulse** — the whole strip breathes with the bass, and its colours travel faster as the music fills out
+- **Each track's own BPM** — found on the hub by the same `zmm_eq` engine that does the zone's EQ: it isolates the kick, falls back to the bass and mids or the snare when the kick is buried, and locks a beat grid to it. **Half** and **Double** put it right when a track is ambiguous
+- **Ahead of the sound, not behind it** — ZMM reads what the speakers have been sent but not yet played, so the colours can leave early enough to land on the beat
+- **Gentle by design** — no part of the strip flashes more than three times a second, and the radio is never sent more than 15 messages a second
+- **Nine palettes**, which also play on their own, still or moving, with no music at all
+
+<p align="center">
+  <img src="docs/images/screenshot-strip-music.jpg" alt="Music card for a gradient strip with zone, Disco or Pulse, the BPM, colours and timing" width="45%">
+  <br><em>Music — pick a zone, a look and a palette; the BPM is measured afresh for every track</em>
+</p>
+
+See **[docs/hue-sync.md](docs/hue-sync.md#following-music)**.
+
 ### 🖼 Frames
 
 Dynamically-generated dashboards, laid out from device chamber and device type — the "put a tablet on the wall" view.
@@ -767,7 +785,7 @@ Access at **http://YOUR_IP:8000**. All tabs update in real time over the WebSock
 | **Heating** | `heating_advisor.py`, `heating_controller.py`, `thermal_profile.py`, `solar_gain.py`, `radiator_sizing.py` | Modelling and active multi-zone control |
 | **Energy** | `modules/octopus.py` | Smart-meter consumption, tariffs, Home Mini demand |
 | **Media** | `modules/media/` + `zmm_eq` (Rust) | Players, OpenZone sync, server-side EQ, TTS, therapy synth |
-| **Hue Sync** | `modules/huesync.py` + `zmm_huesync` (Rust) | Philips Hue HDMI sync box: power, light sync, mode, intensity, brightness, input; can take the Hue bridge's place for a Play gradient strip (`modules/hue_bridge.py`), which also has moving colour presets (`modules/hue_presets.py`) and follows an OpenZone zone's music (`modules/hue_music.py`) |
+| **Hue Sync** | `modules/huesync.py` + `zmm_huesync` (Rust) | Philips Hue HDMI sync box: power, light sync, mode, intensity, brightness, input; can take the Hue bridge's place for a Play gradient strip (`modules/hue_bridge.py`), which also has moving colour presets (`modules/hue_presets.py`) and follows an OpenZone zone's music, with disco rays on its beat (`modules/hue_music.py`, `modules/beat_tracker.py`) |
 | **Journeys & Fuel** | `modules/journeys.py`, `modules/fuel/` | Trip segmentation, driving behaviour, regional fuel providers |
 | **Beekeeper** | sidecar process + `modules/adblock.py` | DNS sinkhole and its loopback control bridge |
 | **Presence** | `presence_users.py`, `places.py`, `zones.py` | People, shared geofences, RSSI room occupancy |

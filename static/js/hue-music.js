@@ -11,12 +11,24 @@ const choices = new Map();              // ieee -> colours picked before any zon
 let timer = null;
 
 const card = ieee => document.querySelector(`[data-strip-music="${ieee}"]`);
+const LOOKS = { disco: 'Disco', pulse: 'Pulse' };
 const DOING = {
     waiting: 'Waiting for the zone to play.',
     following: 'Following the music. The brightness slider sets the most it reaches.',
     tv: 'The strip is following the TV. The music comes back afterwards.',
     ended: 'Stopped until the zone next starts, because the strip was switched off or given a colour. Press the zone to follow now.',
 };
+
+function tempo(s) {
+    if (s.doing !== 'following' || s.look !== 'disco') return '';
+    if (!s.finds_beat) return '<div class="small text-muted mb-3">Finding the beat needs the EQ engine, which this build lacks. The strip pulses instead.</div>';
+    if (!s.bpm) return '<div class="small text-muted mb-3" data-music-bpm>Listening for the beat. The strip pulses until it is found.</div>';
+    return `<div class="d-flex flex-wrap mb-3 align-items-center" style="gap:.5rem">
+        <strong data-music-bpm>${s.bpm} BPM</strong>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-music-times="0.5">Half</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-music-times="2">Double</button>
+        <span class="small text-muted">if the rays change too fast or too slowly for this track</span></div>`;
+}
 
 function body(ieee) {
     const s = known.get(ieee);
@@ -30,6 +42,10 @@ function body(ieee) {
             <button type="button" class="${look(!s.zone)}" data-music-off aria-pressed="${!s.zone}">Nothing</button>
             ${s.zones.map(z => `<button type="button" class="${look(z.id === s.zone)} text-break" data-music-zone="${escapeHtml(z.id)}" aria-pressed="${z.id === s.zone}">${escapeHtml(z.name)}</button>`).join('')}
         </div>
+        ${s.zone ? `<div class="small text-muted mb-1">Look</div>
+        <div class="d-flex flex-wrap mb-3 align-items-center" style="gap:.5rem">
+            ${Object.entries(LOOKS).map(([k, name]) => `<button type="button" class="${look(k === s.look)}" data-music-look="${k}" aria-pressed="${k === s.look}">${name}</button>`).join('')}
+        </div>${tempo(s)}` : ''}
         <div class="small text-muted mb-1">Colours</div>
         <div class="row row-cols-3 g-2 mb-3">${s.presets.map(p => `<div class="col">
             <button type="button" class="${look(p.id === preset)} d-flex flex-column align-items-center w-100 h-100 p-1" data-music-preset="${escapeHtml(p.id)}" aria-pressed="${p.id === preset}">
@@ -59,8 +75,8 @@ function draw(ieee) {
     if (el && el._html !== html && !el.matches(':active')) { el.innerHTML = html; el._html = html; }
 }
 
-async function call(ieee, method, data) {
-    const res = await fetch(`/api/device/${encodeURIComponent(ieee)}/music`, { method, headers: { 'Content-Type': 'application/json' }, body: data ? JSON.stringify(data) : undefined });
+async function call(ieee, method, data, path = '') {
+    const res = await fetch(`/api/device/${encodeURIComponent(ieee)}/music${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: data ? JSON.stringify(data) : undefined });
     const out = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(typeof out.detail === 'string' ? out.detail : `Failed (${res.status})`);
     known.set(ieee, out);
@@ -79,11 +95,11 @@ document.addEventListener('click', async e => {
     const ieee = b.closest('[data-strip-music]').dataset.stripMusic, s = known.get(ieee), d = b.dataset;
     if (!s) return;
     if (d.musicPreset) choices.set(ieee, d.musicPreset);
-    const want = { zone: d.musicZone || s.zone, preset: d.musicPreset || s.preset || choices.get(ieee) || 'party',
+    const want = { zone: d.musicZone || s.zone, look: d.musicLook || s.look || 'disco', preset: d.musicPreset || s.preset || choices.get(ieee) || 'party',
         offset_ms: Math.max(-s.max_offset_ms, Math.min(s.max_offset_ms, (s.offset_ms || 0) + Number(d.musicShift || 0))) };
     if (!want.zone) return draw(ieee);
     b.disabled = true;
-    try { await ('musicOff' in d ? call(ieee, 'DELETE') : call(ieee, 'PUT', want)); }
+    try { await (d.musicTimes ? call(ieee, 'POST', { times: Number(d.musicTimes) }, '/tempo') : 'musicOff' in d ? call(ieee, 'DELETE') : call(ieee, 'PUT', want)); }
     catch (err) { window.toast?.error(err.message); }
     b.disabled = false;
 });

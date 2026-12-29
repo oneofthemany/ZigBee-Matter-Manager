@@ -22,7 +22,17 @@ def register_hue_music_routes(app: FastAPI, get_music: Callable[[], Any]) -> Non
     async def follow_music(ieee: str, body: Dict[str, Any]):
         m = _music()
         try:
-            await m.set(ieee, str(body.get("zone") or ""), str(body.get("preset") or ""), int(body.get("offset_ms") or 0))
+            await m.set(ieee, str(body.get("zone") or ""), str(body.get("preset") or ""), int(body.get("offset_ms") or 0),
+                        str(body.get("look") or "disco"))
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        return m.status(ieee)
+
+    @app.post("/api/device/{ieee}/music/tempo")
+    async def correct_tempo(ieee: str, body: Dict[str, Any]):
+        m = _music()
+        try:
+            m.correct(ieee, float(body.get("times") or 0))
         except (TypeError, ValueError) as e:
             raise HTTPException(400, str(e))
         return m.status(ieee)

@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-PY_MODULES = ["test_shelly", "test_esphome", "test_lan_routes", "test_huesync", "test_huesync_wiring", "test_hue_stream", "test_hue_bridge", "test_hue_presets", "test_hue_music"]
+PY_MODULES = ["test_shelly", "test_esphome", "test_lan_routes", "test_huesync", "test_huesync_wiring", "test_hue_stream", "test_hue_bridge", "test_hue_presets", "test_beat_tracker", "test_hue_music"]
 
 
 def main() -> int:
