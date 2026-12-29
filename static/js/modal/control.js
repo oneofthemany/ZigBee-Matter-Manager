@@ -5,7 +5,7 @@
 
 import { state } from '../state.js';
 import { hasCluster } from './config.js';
-import { escapeHtml } from '../utils.js';
+import { NO_LOCK_ACCESS, canUseLocks, escapeHtml } from '../utils.js';
 import { renderScheduleSection, bindScheduleEvents } from './schedule.js';
 import { UNKNOWN, anyTrue, isClosed, isOnAt, meterReading, reading, show } from '../device-readings.js';
 import { sliderAttrs, sliderValue } from '../slider-hold.js';
@@ -476,6 +476,8 @@ function renderControls(device) {
         const badgeCls = String(stateName).toLowerCase() === 'locked' ? 'bg-success'
             : String(stateName).toLowerCase().includes('unl') ? 'bg-warning text-dark'
             : 'bg-secondary';
+        const mayUse = canUseLocks();
+        const off = mayUse ? '' : 'disabled';
         html += `
         <div class="col-12">
             <div class="card">
@@ -489,17 +491,18 @@ function renderControls(device) {
                 </div>
                 <div class="card-body">
                     <div class="btn-group w-100">
-                        <button type="button" class="btn btn-outline-success"
+                        <button type="button" class="btn btn-outline-success" ${off}
                                 onclick="window.sendCommand('${device.ieee}', 'lock')">
                             <i class="fas fa-lock"></i> Lock</button>
-                        <button type="button" class="btn btn-outline-warning"
+                        <button type="button" class="btn btn-outline-warning" ${off}
                                 onclick="window.sendCommand('${device.ieee}', 'unlock')">
                             <i class="fas fa-lock-open"></i> Unlock</button>
-                        <button type="button" class="btn btn-outline-danger"
+                        <button type="button" class="btn btn-outline-danger" ${off}
                                 title="Also pulls the latch — the door swings open"
                                 onclick="window.sendCommand('${device.ieee}', 'unlatch')">
                             <i class="fas fa-door-open"></i> Unlatch</button>
                     </div>
+                    ${mayUse ? '' : `<div class="small text-muted mt-2">${NO_LOCK_ACCESS}</div>`}
                 </div>
             </div>
         </div>`;

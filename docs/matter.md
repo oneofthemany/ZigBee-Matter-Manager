@@ -259,7 +259,7 @@ grep "\[matter-server\]" /opt/.zigbee-matter-manager/logs/zigbee.log
 | `/api/matter/commission`      | POST   | Commission device `{"code": "..."}` |
 | `/api/matter/remove`          | POST   | Remove node `{"node_id": N}`        |
 | `/api/devices`                | GET    | Merged Zigbee + Matter device list   |
-| `/api/device/command`         | POST   | `{"ieee": "matter_<node>", ...}`: routed by the `matter_` prefix |
+| `/api/device/command`         | POST   | `{"ieee": "matter_<node>", ...}`: routed by the `matter_` prefix; a lock also needs `security:write` ([auth.md](auth.md)) |
 | `/api/device/remove`          | POST   | Same body shape and routing          |
 | `/api/device/rename`          | POST   | Same body shape and routing          |
 

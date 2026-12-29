@@ -344,6 +344,11 @@ and filtered from the Matter device list by type `Lock`.
 | `POST /api/security/nuki/bridge/discover` | find bridges via the Nuki cloud |
 | `POST /api/security/nuki/bridge/auth` | fetch token (bridge button pressed within 30 s) |
 
+Working a lock needs `security:write`, here and through
+`POST /api/device/command` (the device window). Both use
+`modules/lock_access.py` to tell which Matter devices are locks. See
+[auth.md](auth.md) for who holds it and what it doesn't cover.
+
 Config is read per request, like `ac_routes`, so Settings edits apply without a
 restart. Lock ids are channel-namespaced: `bridge:<nukiId>` / `matter:<node_id>`.
 

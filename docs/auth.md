@@ -75,10 +75,22 @@ Wildcards work at any segment: `device:*` matches all device permissions,
 the same capability as switching a lamp, and a token should be able to hold
 one without the other.
 
-**That separation is not complete yet.** `POST /api/device/command` asks only
-for `device:write` and also accepts commands for Nuki and Matter locks, so a
-principal with `device:write` can unlock those doors. Don't give `device:write`
-to anyone, or any token, you wouldn't trust with the lock.
+The device window sends its commands to `POST /api/device/command`. That needs
+`device:write` for every device, and `security:write` as well when the device is
+a lock: any Nuki lock, a Matter lock, or a Zigbee device with the Door Lock
+cluster. Locking needs it as much as unlocking. Without it the window shows the
+lock's state with its buttons disabled. A child lock on a valve or plug is an
+ordinary setting and needs only `device:write`.
+
+Nothing is granted automatically: an account or token that has `device:write`
+but not `security:write` can't work the locks until an admin adds it. The
+default `users` group has both.
+
+**Rules are not covered.** The hub runs automations itself, so someone with
+`automation:write` can make or run a rule that unlocks a door without holding
+`security:write`. Don't give `automation:write` to anyone, or any token, you
+wouldn't trust with the lock. Commands from Home Assistant over MQTT carry no
+ZMM account, so no permission here applies to them.
 
 `camera:*` is its own grant for the same reason, and more so: live video of the
 inside of the house. The default `users` group has `camera:read`, `viewers`
@@ -110,8 +122,8 @@ stream: device state, logs, presence for all users, and chat messages. Any
 valid token can open it, however narrow its scopes. Camera streams are separate
 and do check `camera:read`.
 
-The floor plan (`/api/floor-plan`) is the one place a single write needs two
-scopes. The table passes any signed-in caller, and the route splits the save into
+Two writes can need two scopes. A command to a door lock is one (above); the
+floor plan (`/api/floor-plan`) is the other. For the floor plan, the table passes any signed-in caller, and the route splits the save into
 structure (`device:write`) and heating (`heating:write`). See
 [docs/floor-plan.md](floor-plan.md) § Who may change what.
 

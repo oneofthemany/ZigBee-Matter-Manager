@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 
 from fastapi import FastAPI
 
+from modules.lock_access import is_matter_lock
 from modules.nuki_controller import (
     LOCK_ACTIONS, NukiBridgeClient, NukiError, NukiLockDevice, discover_bridges,
 )
@@ -267,7 +268,7 @@ def register_security_routes(app: FastAPI, get_matter_bridge=None,
         locks = []
         for dev in getattr(mb, "devices", {}).values():
             try:
-                if dev.get_type() != "Lock" and "locked" not in dev.state:
+                if not is_matter_lock(dev):
                     continue
                 if mfr_filter:
                     mfr = (dev.manufacturer or "").lower()

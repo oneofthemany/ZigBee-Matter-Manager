@@ -128,7 +128,7 @@ export async function sendCommand(ieee, command, value = null, endpoint = null) 
             return data;
         } else {
             guess.undo();
-            const errMsg = data.error || 'Device did not respond';
+            const errMsg = data.error || data.detail || 'Device did not respond';
             window.toast.error(`Command "${command}"${epLabel} failed: ${errMsg}`);
             addLogEntry({
                 timestamp: getTimestamp(),

@@ -14,6 +14,15 @@ export function escapeHtml(value) {
     }[c]));
 }
 
+/** Whether the signed-in account may work door locks. The server decides; this only greys buttons. */
+export function canUseLocks() {
+    return !!window.zmmAuth?.hasScope('security:write');
+}
+
+/** Shown under greyed lock buttons: a phone has no hover, so a title isn't enough. */
+export const NO_LOCK_ACCESS = 'Your account can see this lock but not use it. '
+    + 'An admin can give it the security:write permission.';
+
 // Pollers that skipped a tick while the page was hidden; each runs once on return.
 const _missedWhileHidden = new Set();
 document.addEventListener('visibilitychange', () => {
