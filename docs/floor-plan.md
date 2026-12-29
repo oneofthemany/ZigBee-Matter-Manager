@@ -65,16 +65,16 @@ A plan is levels; a level is what was drawn on it.
 | `levels[].sensors[]` | temperature sensors: position, room, height, `primary` |
 | `levels[].contacts[]` | bound to an opening by `opening_id`; one bound in the manual config carries `room_id` and an empty `opening_id` until it is placed. A contact guards every room its opening opens into, so one on an internal door guards both (`contact_rooms`) |
 | `levels[].devices[]` | everything else placed by position alone |
+| `levels[].background` | the image's calibration — see [Background images](#background-images) |
+| `plan.circuits[]` | heating circuits and their receivers |
+| `plan.map` | the OpenStreetMap backdrop: the point it's lined up by (`lat`, `lon`), where that sits on the plan, and opacity |
+| `plan.north_offset_deg` | the compass |
 
 A radiator, sensor or contact bound from the manual config arrives with a room
 but no position. The editor draws it dashed near its room's centre until it is
 placed, and the Circuits panel's **To finish** checklist lists it alongside
 circuits with no receiver, rooms on no circuit and rooms that can't call for
 heat — each item a jump to its fix.
-| `levels[].background` | the image's calibration — see [Background images](#background-images) |
-| `plan.circuits[]` | heating circuits and their receivers |
-| `plan.map` | the OpenStreetMap backdrop: the point it's lined up by (`lat`, `lon`), where that sits on the plan, and opacity |
-| `plan.north_offset_deg` | the compass |
 
 Radiators have two modes: wall-mounted (`wall_id` + `offset_m`, clamped to wall
 length) and freestanding (`x` + `y`). The effective mode is resolved after walls
@@ -115,11 +115,12 @@ external/party/internal type stored against each bin.
 
 ### Windows and rooms
 
-An opening belongs to a room only if the opening itself lies on one of that
-room's edges (`opening_borders_room`). Bordering the opening's wall isn't enough.
-Before this, a window on an outside wall shared by two rooms counted in both
-rooms' heat loss and solar gain. Plans drawn that way will see those two rooms'
-figures change on the next projection.
+An opening belongs to the room picked for it under **Belongs to room** in its
+panel (`room_id`). With none picked, it belongs to the room whose edge it lies on,
+or failing that the nearest room within 0.75 m behind it, on either side
+(`opening_borders_room`). Bordering the opening's wall isn't enough: a window on
+an outside wall shared by two rooms would count in both rooms' heat loss and
+solar gain.
 
 **Which walls face outside.** An untyped wall is inferred from which *side* its
 rooms are on (`rooms_each_side`): rooms on one side only means external, rooms on
@@ -159,10 +160,10 @@ emits classes only and takes every colour from CSS variables, is in
 | Tool | Does |
 | --- | --- |
 | Select | pick, and drag handles — a wall endpoint, a radiator along its wall, a device marker |
-| Wall | chain mode: each click drops a vertex, click the first again (or Enter, Esc, right-click, double-click) to finish; Backspace removes the last one |
-| Room | corner to corner on the walls, closed by clicking its first corner — [below](#rooms-sit-on-the-walls) |
+| Wall | chain mode: each click drops a vertex, click the first again (or Enter, right-click, double-click) to finish; Backspace removes the last one, Esc discards the chain |
+| Room | corner to corner on the walls, closed by clicking its first corner, then matched to a chamber or a new one ([chambers.md](chambers.md)) — [below](#rooms-sit-on-the-walls) |
 | Window / Door | drag along a host wall; the opening is stored as an offset and width along that wall, never as free coordinates |
-| Radiator / Sensor / Contact | heating view only; a contact near an opening binds to it automatically |
+| Radiator / Sensor / Contact | heating view only; a radiator placed or dragged within 0.5 m of a wall mounts on it, its own room's walls first; a contact near an opening binds to it automatically |
 | Calibrate | two clicks and a real distance — [below](#calibrating-a-background-image) |
 | Adjust image | move, resize or rotate the background — [below](#placing-a-background-image) |
 
@@ -184,11 +185,11 @@ real corner that rooms can use.
 
 ### Rooms sit on the walls
 
-The backend counts a window, and an outside wall, for a room only when that
-wall lies along one of the room's edges, to within 5 cm
-(`find_walls_for_room`, `opening_borders_room`). So a room traced by eye
-inside the wall thickness loses its daylight and most of its heat loss. The
-Room tool rules that out instead of loosening the match:
+The backend counts an outside wall for a room only when that wall lies along
+one of the room's edges, to within 5 cm (`find_walls_for_room`). So a room
+traced by eye inside the wall thickness loses most of its heat loss (its
+windows are still found, [as above](#windows-and-rooms)). The Room tool rules
+that out instead of loosening the match:
 
 - **Corners only.** A room corner can only go on a wall end or where two
   walls cross (`roomCorners`). The candidates are drawn while the tool is
@@ -352,7 +353,9 @@ labelled *Home* pin. It stays the same size on screen at any zoom and sits on
 top of the plan, at wherever the home's coordinates fall on the lined-up map. If
 it isn't on the house, *Set as the home location* makes the plan's middle the
 home, for the weather, sun, presence and journeys alike. The map was lined up by
-its own point, so it stays where it is; only the pin moves.
+its own point, so it stays where it is; only the pin moves. If it's the map that
+is wrong, *Put the map back on the home* drops the plan's own point, so the map
+follows the home location again until it is next moved.
 
 **Zoom.** With the map shown, the editor zooms out to 1 px/m (street scale, to
 find the house) instead of stopping at 10. The tile zoom follows the editor's
@@ -383,7 +386,8 @@ refuses the whole save if the caller lacks the scope for any part it changes:
 | structure | `device:write` | walls, rooms, openings, levels, background images, compass, map, `devices[]`, and the position of heating's sensors |
 | heating | `heating:write` | radiators (and their TRVs), sensor roles (room, device, kind, primary, height), contacts, circuits |
 
-Reading needs `device:read` or `heating:read`. The preview needs `heating:read`.
+Reading needs `device:read` or `heating:read`. The preview needs `heating:read`,
+and the mesh and coverage layers `system:read`.
 Deleting the whole plan needs both write scopes. Fitting a placed device to a
 radiator is a heating change only, even though it removes a `devices[]` entry.
 The comparison runs on the cleaned old plan against the cleaned new one, so a
@@ -399,7 +403,7 @@ positions are structure.
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/floor-plan` | read the saved plan, plus `home` (`{lat, lon}`) for the map |
-| `POST /api/floor-plan` | save plan, sync both circuit lists from it ([heating-controller.md § Config modes](heating-controller.md#config-modes)), return warnings |
+| `POST /api/floor-plan` | save plan, sync both circuit lists ([heating-controller.md § Config modes](heating-controller.md#config-modes)) and the chambers from it, return warnings |
 | `GET /api/floor-plan/preview` | dry-run projection |
 | `DELETE /api/floor-plan` | clear the plan |
 | `POST /api/floor-plan/image/{level_id}` | upload a background image |
@@ -407,9 +411,11 @@ positions are structure.
 | `DELETE /api/floor-plan/image/{level_id}` | clear the image |
 | `GET /api/floor-plan/daylight` | per-room daylight for a time today ([daylight.md](daylight.md) §7) |
 | `GET /api/floor-plan/mesh`, `GET /api/floor-plan/coverage` | the mesh layers ([signal-coverage.md](signal-coverage.md)) |
+| `GET /api/floor-plan/coverage/latest`, `…/coverage/history`, `…/coverage/snapshots/{id}` | saved coverage estimates ([signal-coverage.md § Snapshots](signal-coverage.md#snapshots)) |
 
-Every endpoint also answers at its old `/api/heating/floor-plan…` address, served
-by the same handler and left out of the OpenAPI schema. Permissions are checked
+The plan, preview and image endpoints also answer at their old
+`/api/heating/floor-plan…` addresses, served by the same handlers and left out of
+the OpenAPI schema; the daylight, mesh and coverage ones don't. Permissions are checked
 in the routes, per part of the plan (see [Who may change what](#who-may-change-what)).
 The middleware table maps both addresses to any signed-in caller.
 
@@ -423,9 +429,14 @@ The middleware table maps both addresses to any signed-in caller.
 | `test_model.py` | `clean_floor_plan`, geometry, the projection |
 | `test_mesh.py` | the mesh layer |
 | `test_radio.py` | the path-loss model behind coverage |
+| `test_coverage_store.py` | saved coverage estimates: kept, deduplicated, pruned, compared |
 | `test_routes.py`, `test_scopes.py` | the endpoints and per-part scoping (need FastAPI + zigpy) |
 | `js/test_calibrate.js` | recalibration, and the drawing following it |
 | `js/test_bg_placement.js` | background placement: corners, rotation, corner-drag anchoring, fit-to-walls |
+| `js/test_room_corners.js` | the Room tool's rules: corners on walls, no overlaps |
+| `js/test_radiator_snap.js` | mounting a radiator on a wall of its own room |
+| `js/test_mapgeo.js` | the map backdrop's coordinate maths |
+| `js/test_daylight_field.js` | light across a room ([daylight.md](daylight.md) §8) |
 
 The JS tests slice the functions they test straight out of the shipped
 `static/js/floor-plan.js` and run them under node, so they test what ships

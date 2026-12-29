@@ -76,16 +76,24 @@ class AqaraManufacturerCluster(ClusterHandler):
 ### Thermostat/TRV Attributes
 | Attribute ID | Name                | Type    | Values                 | Description                 |
 |--------------|---------------------|---------|------------------------|-----------------------------|
-| 0x0271       | system_mode         | uint8   | -                      | System operating mode       |
-| 0x0272       | window_detection    | uint8   | 0=Off, 1=On            | Auto-off when window opens  |
-| 0x0273       | valve_detection     | uint8   | 0=Off, 1=On            | Detect valve errors         |
-| 0x0274       | child_lock          | uint8   | 0=Unlock, 1=Lock       | Lock physical controls      |
-| 0x0276       | battery_replace     | uint8   | 0/1                    | Battery low indicator       |
-| 0x0277       | window_open         | uint8   | 0=Closed, 1=Open       | Current window status       |
-| 0x0278       | valve_alarm         | uint8   | 0/1                    | Valve error alarm           |
-| 0x0279       | motor_calibration   | uint8   | 0=Idle, 1=Start        | Calibrate valve motor       |
-| 0x027C       | sensor_type         | uint8   | 0=Internal, 1=External | Temperature sensor source   |
-| 0x027D       | external_temp_input | int16   | temp×100               | External sensor temperature |
+| 0x0270       | motor_calibration   | uint8   | 1=Start                | Calibrate valve motor (write-only) |
+| 0x0271       | system_mode         | uint8   | 0=Off, 1=Heat          | System operating mode       |
+| 0x0272       | preset              | uint8   | 0=Manual, 1=Auto, 2=Away, 3=Setup | Operating preset |
+| 0x0273       | window_detection    | uint8   | 0=Off, 1=On            | Auto-off when window opens  |
+| 0x0274       | valve_detection     | uint8   | 0=Off, 1=On            | Detect valve errors         |
+| 0x0275       | valve_alarm         | -       | 0/1                    | Valve error alarm           |
+| 0x0276       | schedule_settings   | data    | -                      | Schedule held on the valve  |
+| 0x0277       | child_lock          | uint8   | 0=Unlock, 1=Lock       | Lock physical controls      |
+| 0x0279       | away_preset_temperature | uint32 | temp×100            | Setpoint used while away    |
+| 0x027A       | window_open         | -       | 0=Closed, 1=Open       | Current window status       |
+| 0x027B       | calibrated          | Bool    | 0=Not ready, 1=Ready   | Valve calibration result (read-only) |
+| 0x027C       | setup_mode          | -       | 0/1                    | Valve is in setup mode      |
+| 0x027D       | schedule            | uint8   | 0=Off, 1=On            | Run the valve's own schedule |
+| 0x027E       | sensor_type         | uint8   | 0=Internal, 1=External | Temperature sensor source (read-back only) |
+| 0x040A       | battery             | uint8   | %                      | Battery level               |
+
+The external sensor is not a plain attribute write: both switching to it and
+sending it a temperature go through the framed protocol on attribute 0xFFF2.
 
 ### Motion Sensor Attributes
 | Attribute ID | Name                 | Type    | Values               | Description                  |

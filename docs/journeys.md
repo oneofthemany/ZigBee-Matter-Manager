@@ -43,10 +43,13 @@ makes that idempotent and costs nothing on an already-current database.
 ## Trip lifecycle
 
 - First fix with an unseen `trip_id` opens a trip.
-- The phone stops streaming when the car's Bluetooth disconnects; there is no
-  explicit "trip ended" call (a network call in `onDestroy` is not reliable). A
+- The phone stops streaming when the car's Bluetooth disconnects, or when
+  activity recognition says it has left the vehicle; there is no explicit "trip ended" call (a network call in `onDestroy` is not reliable). A
   closer loop finalises any open trip whose last fix is older than
   `TRIP_CLOSE_GAP_S`.
+- A restart of `DriveService` within that same gap (a head unit dropping its
+  Bluetooth link for a moment) carries on with the same `trip_id`. Fixes the hub
+  didn't accept are kept on the phone and sent, oldest first, once it does.
 - Finalisation computes distance (haversine over consecutive fixes) and speed
   statistics in SQL, resolves start/end places, then marks the trip closed.
   Trips with fewer than `MIN_TRIP_FIXES` fixes are discarded as noise (a
@@ -376,10 +379,11 @@ turned into names, and only the names are written back.
 
 ## Drive tab (frontend)
 
-`static/js/drive.js` renders three pieces on one page: journeys recorded by the
-companion app's drive mode, the cheapest fuel stations near home or a typed
-postcode, and a price-history chart drawn from the snapshots `modules/fuel/history.py`
-records at every search (daily median line over a min–max band).
+`static/js/drive.js` renders the tab's sub-tabs: **Journeys**, recorded by the
+companion app's drive mode; **Drivers**, the roster and leaderboard; **Fuel**, the
+cheapest stations near home or a typed postcode; **Price History**, a chart drawn
+from the snapshots `modules/fuel/history.py` records at every search (daily median
+line over a min–max band); and **Apiary**, the apiary location.
 
 It is an ES module — unlike `presence-settings.js` — because the chart goes
 through the shared `chart-utils`/ECharts layer. It still exposes
@@ -451,7 +455,7 @@ two classes at once.
 
 The figures shown are the car's own acceleration: the phone removes gravity
 before it measures them (`MotionSampler`). How much of one the driver caused is
-a separate question, answered for the score under *Slope weighting* below; an
+a separate question, answered for the score under *Slope weighting* above; an
 event forgiven there says so on its badge and its pin.
 
 The scales, stop detection and peak location live in `static/js/drive-track.js`,
@@ -620,7 +624,7 @@ batch, returned as bare JSON arrays with no envelope, total or next link — so 
 short batch is the only end-of-data signal there is.
 
 Credentials are per-operator and never ship with this project. They are entered
-in Settings → External APIs → Fuel and stored in `config/secrets.yaml`
+in Settings → APIs → Fuel and stored in `config/secrets.yaml`
 (git-ignored, chmod 600), or supplied as `ZMM_FUEL_FINDER_CLIENT_ID` /
 `ZMM_FUEL_FINDER_CLIENT_SECRET`, which take precedence. They deliberately do
 **not** live in `config.yaml`, which is tracked in git — a secret pasted there
@@ -642,8 +646,8 @@ agnostic. This module wraps whichever is live with a refresh guard (one
 refresh at a time, with callers sharing the result), place → coordinates via
 the shared geocoder in `modules/geocode.py`, and "best nearby" queries: stations
 within a radius selling the wanted fuel, sorted cheapest first, each with a
-Google Maps link built from its postcode so a phone can navigate to the winner
-in one tap.
+Google Maps link built from its brand and postcode (or address, where the feed
+has no postcode) so a phone can navigate to the winner in one tap.
 
 The geocoder replaced postcodes.io, which was UK-only and validated its input
 as two to eight alphanumerics — a rule that rejects valid French and German
@@ -663,15 +667,9 @@ number with no archive, so anything not recorded at query time is gone tomorrow.
 Centre resolution, in order of preference:
 
 1. an explicit `?q=` — a postcode or a place name, resolved by the geocoder.
-   `?postcode=` is still accepted as an alias, because the Android client
-   sends it
-2. an explicit `?lat=` and `?lon=`
-3. the requesting household's home — the first presence user with one set
-4. the hub's own `location:` coordinates, falling back to `weather:`
-
-Presence comes before `location:` because it is the more specific answer: it is
-where a person lives, whereas `location:` is where the hub is, and those are the
-same house only most of the time.
+   `?postcode=` is still accepted as an alias
+2. an explicit `?lat=` and `?lon=`, which is what the car screen sends
+3. the home's one position ([location.md](location.md))
 
 Prices themselves are public open data; the location the query centres on is
 not. That is why the fallback is the home location every household member
@@ -709,8 +707,8 @@ home's position lives in `location:` and nowhere else; an older
 | US | EIA weekly retail prices | **area average** | yes | not a station list — see below |
 
 Each carries its own grade codes, currency and attribution, so nothing above the
-provider needs to know which country answered. The three keyless feeds work the
-moment the country is set.
+provider needs to know which country answered. The keyless feeds work the
+moment the country (and, for Australia, the state) is set.
 
 Three things the data forced, worth knowing before reading those adapters. Spain
 writes decimals with a comma, and `1,599` read as an English number is silently

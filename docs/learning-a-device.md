@@ -20,8 +20,8 @@ You do not need to know anything about Zigbee to do this.
 
 ## The simple way
 
-Open the device, go to the **Identity** tab and press **Learn this device**.
-The **Simple** view lists only the steps you need, in order. Work down it:
+Open the device, go to **Advanced → Device definition → Identity** and press
+**Learn this device**. The **Simple** view lists only the steps you need, in order. Work down it:
 
 1. **Find everything.** Press the device's button if it runs on batteries,
    then **Start**. ZMM asks the device what it has, reads every value, and
@@ -44,9 +44,9 @@ The **Simple** view lists only the steps you need, in order. Work down it:
    for example `absence delay: 30, sensitivity: 2`. ZMM finds where each is
    kept and offers it as a setting. Where two of the device's values match
    the same number, it lists both instead of guessing.
-4. **Review & save.** ZMM shows what saving will change. Press **Save**. It
-   applies to every device of this model on your system. **Roll back my
-   profile**, in the same place, undoes the last save.
+4. **Review & save.** ZMM shows what saving will change. Press **Save as my
+   profile**. It applies to every device of this model on your system. **Roll
+   back my profile**, in the same place, undoes the last save.
 
 That is all most people need.
 

@@ -291,8 +291,8 @@ curl -X POST /api/workers/do_not_disturb/command \
   -H 'Content-Type: application/json' -d '{"command": "start", "value": 7200}'
 ```
 
-`GET /api/workers/usage` reports which rules trigger on and which command each
-worker, so deleting one that three rules depend on is never a silent act.
+`GET /api/workers/usage` reports which rules trigger on or test, and which
+command, each worker, so deleting one that three rules depend on is never a silent act.
 
 ---
 

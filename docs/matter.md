@@ -95,8 +95,6 @@ You should see in the logs:
 ✅ Reconnected to Matter server: ws://localhost:5580/ws
 ```
 
-> **Automated install:** If deploying fresh, `deploy.sh` handles all of this — it prompts for Matter support during setup.
-
 ---
 
 ## Configuration

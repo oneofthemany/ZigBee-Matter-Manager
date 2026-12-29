@@ -75,7 +75,7 @@ its chamber follows.
 
 A chamber that heating or the plan still uses cannot be deleted; it would be
 registered again on the next save there. Deleting an unused one unassigns its
-devices and groups.
+devices and groups and takes it out of saved frames.
 
 ## Heating zones
 
@@ -108,4 +108,4 @@ separate.
 | `DELETE /api/chambers/{id}` | delete an unused chamber |
 | `GET /api/chambers/assignments` | `{ieee: chamber_id}` |
 | `POST /api/chambers/assign` | `{ieee, chamber}` |
-| `POST /api/chambers/assign/bulk` | `{ieees, chamber}` |
+| `POST /api/chambers/assign/bulk` | `{ieees, chamber}`, at most 500; devices it can't assign come back in `skipped` |

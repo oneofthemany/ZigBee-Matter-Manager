@@ -421,7 +421,7 @@ is unchanged.
 
 The hub logs accepted reports — at most one info line per user every 10 minutes,
 but always when one arrives more than 1.5 heartbeats after the last, with the
-gap: `[presence:sean] heartbeat report: home, 11 m from home — after 52 min
+gap: `[presence:<user_id>] heartbeat report: home, 11 m from home — after 52 min
 without one`. A stretch of "unknown" then shows which path went quiet. Reports
 too inaccurate to move the badge still count as contact and say so.
 

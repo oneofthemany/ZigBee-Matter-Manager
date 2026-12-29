@@ -1,6 +1,6 @@
 # Backups
 
-**Settings → Config**: download a backup, restore one, and (admin) schedule one
+**Settings → Configuration → Backup**: download a backup, restore one, and (admin) schedule one
 every night. The ZMM Manager's **Health** tab shows whether the nightly backup
 is working.
 
@@ -21,18 +21,21 @@ out), the Zigbee device database, names, automations, groups, zones, floor
 plan, Frames, workers, places, accounts (`auth.yaml`), presence, notification
 rules and channels, the push identity (`vapid.json` — a new one would silently
 unsubscribe every phone), house mode, the alarm and its PIN hashes, cameras,
-Shelly, ESPHome and Hue Sync devices, HomeKit pairings, Matter storage and the TLS
-certificate. The list is `BACKUP_MANIFEST` and `BACKUP_DIRS`.
+Shelly, ESPHome and Hue Sync devices, the Hue Bridge with its presets, music
+settings and light shows, media preferences and Tidal logins, HomeKit pairings,
+saved signal heatmaps, Matter storage and the TLS certificate. The list is `BACKUP_MANIFEST` and `BACKUP_DIRS`.
 
 *Include history* adds the telemetry, Zigbee cache and energy (Octopus)
 databases — much larger. The telemetry and energy databases are flushed and
 checkpointed first, off the event loop, so their copies are whole.
 
-Not included: caches, the logbook, messages and journeys databases, and
-earlier backups.
+Not included: caches, the logbook, messages and journeys databases, camera
+recordings, the object-detection data (enrolled faces included), and earlier
+backups.
 
 A backup holds password hashes, API tokens, integration logins and the Zigbee
-network key. Treat an unencrypted one like a key to the house.
+network key. Treat an unencrypted one like a key to the house. A backup you
+download is never encrypted; only scheduled ones can be.
 
 ## Scheduled backups
 
@@ -49,7 +52,8 @@ folder or bucket is left alone.
 
 - **A folder** — default `data/backups`, on the hub's own disk: it survives a
   broken container, not a dead disk. For a NAS over SMB or NFS, mount the share
-  on the host somewhere inside ZMM's data folder and point this at it.
+  on the host somewhere inside ZMM's data folder and point this at it: a share
+  at `/opt/.zigbee-matter-manager/data/nas` is `data/nas` here.
 - **WebDAV** — Nextcloud, Synology, most NAS boxes. `PUT`, `PROPFIND`, `DELETE`
   with basic auth; the folder must exist.
 - **S3-compatible** — AWS, MinIO, Backblaze B2, Cloudflare R2. Path-style

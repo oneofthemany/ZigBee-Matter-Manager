@@ -15,6 +15,7 @@ returning a `Checker`; `run_all.py` drives them and exits non-zero on failure.
 | `test_offers.py` | The `offer` step: validation, the accept/decline lifecycle, expiry, the double-tap, and the cap |
 | `test_multi_source.py` | Conditions naming their own device, joined by Match ALL/ANY — validation, evaluation, zones, and the swarm code that walks them |
 | `test_sustain_and_groups.py` | Sustain re-check timers, and one-level condition groups |
+| `test_cooldown_deferral.py` | A change inside the cooldown re-read when it ends, rather than dropped |
 | `test_run_modes.py` | restart / single / queued / parallel, including the restart race |
 | `test_change_and_offline.py` | Change and trend operators, and the offline condition — minutes, the hub's verdict, and negation |
 | `test_templates_and_repeat.py` | Live values in message text, and the repeat step |
@@ -22,6 +23,9 @@ returning a `Checker`; `run_all.py` drives them and exits non-zero on failure.
 | `test_swarm_expansion.py` | The swarm using the whole engine: trend, silence and hub offers; collect, exclude, sustain, run modes and literal markers; every shipped pattern built, validated and saved through a real engine against a larger house; several run end to end |
 | `test_swarm_workers.py` | Workers as offers, templates and proposals, the hub's clock and sun, the uncapped house-wide trigger, parallel collected actions; suggestions applied through a real engine and worker manager, and through the API with rollback |
 | `test_real_house.py` | Every device shape from a live household, including the binding-cluster artefacts that made door sensors switches and motion sensors lights |
+| `test_daylight_lights.py` | Lights at dusk with no lux sensor: the daylight estimate, the pattern, and the rule through the engine |
+| `test_alike_targets.py` | Alike lights as one suggestion, and a group standing for them |
+| `test_light_targets.py` | Light suggestions naming lights only, and brightness on each target's own scale |
 | `test_diagnostics.py` | Every finding the triage report can raise, and the per-pattern explain trace |
 | `test_own_light.py` | A rule's own light not failing its darkness check, and the rules that hold leaves alone |
 | `test_api.py` | The HTTP surface, driven through Starlette's `TestClient`, including the applying path |
@@ -30,8 +34,8 @@ returning a `Checker`; `run_all.py` drives them and exits non-zero on failure.
 | `js/test_swarm_suggest.js` | The chooser's browser code, sliced out of the shipped `.js`: pairing-to-rule conversion, escaping, and the source-device guard |
 | `js/test_swarm_suggestions.js` | The Suggested sub-tab: filters, grouping, parameter coercion and fields (numbers, colours, times, month-days), card escaping |
 
-`test_api.py` is skipped where fastapi is not installed; the others need nothing
-beyond the standard library. `test_api.py` covers the one mutating route, so it
+`test_api.py` is skipped where fastapi is not installed, and the `js/` tests where
+node is not; the others need nothing beyond the standard library. `test_api.py` covers the one mutating route, so it
 is worth installing fastapi into a scratch venv rather than leaving it skipped:
 
     python3 -m venv /tmp/venv && /tmp/venv/bin/pip install fastapi httpx

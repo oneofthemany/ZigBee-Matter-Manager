@@ -25,10 +25,14 @@ A named bundle of scopes. Default groups created on first run:
 |-----------|----------------------------------------------------------------|
 | `admins`  | Full control. Has the implicit `admin` super-scope.            |
 | `users`   | Day-to-day household members — can use devices and automations.|
-| `viewers` | Read-only. Can see state, can't change anything.               |
-| `mobile`  | For phone-issued tokens — minimal default scopes.              |
+| `viewers` | Read-only: can't change anything. Its `system:read` includes the raw `config.yaml` and backup downloads, which hold credentials. |
+| `mobile`  | Holds only `presence:read`, which covers every user. A phone needs a scoped token instead ([below](#issuing-tokens-for-the-mobile-app)). |
 
-You can edit these or add your own from Settings → Users.
+You can edit these or add your own from Settings → User Accounts → Admin Auth.
+
+Because a backup contains `auth.yaml` and `secrets.yaml`, treat `system:read`
+as trusted. The default `users` and `viewers` groups both hold it; remove it
+from any group whose members shouldn't have those files.
 
 ### Scopes
 
@@ -46,8 +50,8 @@ Permissions are expressed as dotted strings like `device:write` or
 | `group:write`          | Modify Zigbee groups.                                    |
 | `matter:read`          | View Matter nodes.                                       |
 | `matter:write`         | Commission / remove / control Matter devices.            |
-| `system:read`          | System status, telemetry, logs.                          |
-| `system:write`         | Restart services, edit config, run upgrades.             |
+| `system:read`          | System status, telemetry, logs, raw config, backup downloads. |
+| `system:write`         | Restart services, edit config, restore backups. Upgrades need `admin`. |
 | `heating:read`         | View heating and AC state, schedules, zones.             |
 | `heating:write`        | Change target temperatures, schedules, modes.            |
 | `media:read`           | View players, queues, libraries.                         |
@@ -59,7 +63,8 @@ Permissions are expressed as dotted strings like `device:write` or
 | `camera:read`          | Watch camera streams and snapshots.                      |
 | `camera:write`         | Reserved; camera setup is admin.                         |
 | `vision:enrol`         | See and change who face recognition knows.               |
-| `presence:read`        | Read presence-user state.                                |
+| `presence:read`        | Read **every** presence user's state.                    |
+| `presence:read:<id>`   | Read **only** the named user's state (mobile-app token). |
 | `presence:write`       | Update **any** user's presence.                          |
 | `presence:write:<id>`  | Update **only** the named user's presence (mobile-app token). |
 
@@ -69,6 +74,11 @@ Wildcards work at any segment: `device:*` matches all device permissions,
 `security:*` is deliberately not part of `device:*`. Unlocking a door is not
 the same capability as switching a lamp, and a token should be able to hold
 one without the other.
+
+**That separation is not complete yet.** `POST /api/device/command` asks only
+for `device:write` and also accepts commands for Nuki and Matter locks, so a
+principal with `device:write` can unlock those doors. Don't give `device:write`
+to anyone, or any token, you wouldn't trust with the lock.
 
 `camera:*` is its own grant for the same reason, and more so: live video of the
 inside of the house. The default `users` group has `camera:read`, `viewers`
@@ -94,6 +104,12 @@ Routes whose table entry is `@authenticated` are self-service endpoints that
 resolve the caller themselves; **they are the gate**, so a new route added
 under one of those prefixes without its own check is open to any principal.
 
+**Scopes do not cover the live WebSocket.** `/ws` checks that the caller is
+signed in (and `network:lan_only`), then sends every connected client the same
+stream: device state, logs, presence for all users, and chat messages. Any
+valid token can open it, however narrow its scopes. Camera streams are separate
+and do check `camera:read`.
+
 The floor plan (`/api/floor-plan`) is the one place a single write needs two
 scopes. The table passes any signed-in caller, and the route splits the save into
 structure (`device:write`) and heating (`heating:write`). See
@@ -112,7 +128,8 @@ non-admin can be refused, and the refusal names the remedy:
 [auth] alice denied POST /api/heating/zones: needs heating:write
 ```
 
-Grant that scope to the user or their group in Settings → Users. A global
+Grant that scope to the user or their group in Settings → User Accounts →
+Admin Auth. A global
 "stop enforcing" flag would buy nothing that granting a scope does not, while
 leaving the hub silently unauthorised if anyone forgot to put it back.
 
@@ -148,6 +165,11 @@ subset of that user's scopes, has an optional expiry, and an optional
 device-id label so you can revoke a stolen phone without affecting the
 other devices the user owns.
 
+**A narrow token is not a hard boundary yet.** Any valid token can call
+`POST /api/auth/tokens` to issue another for the same user with all of that
+user's scopes. Issue tokens for ordinary accounts, never from an admin account,
+and after revoking a lost one check the list for tokens you don't recognise.
+
 Token plaintext is shown ONCE at issue time. Copy it immediately — ZMM
 only stores its SHA-256 hash, so a forgotten token can't be recovered;
 you'd need to revoke it and issue a new one.
@@ -156,7 +178,7 @@ you'd need to revoke it and issue a new one.
 
 `auth_recover.py` runs inside the container and never over the network. It
 needs write access to `data/auth.yaml`, which is already root-equivalent, so
-it grants nothing the shell running it does not already have. Every action
+it grants nothing the shell running it does not already have. Every change
 logs at `WARNING`.
 
 ```bash
@@ -165,10 +187,14 @@ podman exec -it zigbee-matter-manager python3 /app/auth_recover.py reset-passwor
 podman exec -it zigbee-matter-manager python3 /app/auth_recover.py disable-mfa <user>
 podman exec -it zigbee-matter-manager python3 /app/auth_recover.py make-admin <user>
 podman exec -it zigbee-matter-manager python3 /app/auth_recover.py create-admin rescue
+podman restart zigbee-matter-manager
 ```
 
+The restart is required after any change: the running app holds accounts in
+memory and would write its own copy back over yours.
+
 `reset-password` and `create-admin` generate a password and print it once.
-Delete a rescue account once you are back in.
+`reset-password` and `make-admin` also re-enable a disabled account. Delete a rescue account once you are back in.
 
 The lockout this exists for is a lost TOTP device with the recovery codes
 gone. Scope enforcement cannot lock an admin out — see above.

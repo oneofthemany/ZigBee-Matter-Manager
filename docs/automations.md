@@ -66,7 +66,7 @@ conditions are edited.
 Every automation rule consists of four parts:
 
 1. **Trigger Conditions** — attribute checks on the source device, or on any other device a condition names (AND or OR logic, up to 5)
-2. **Prerequisites** — optional state checks on other devices before firing (supports NOT)
+2. **Prerequisites** — optional state checks on other devices before firing (supports NOT, up to 8)
 3. **THEN Sequence** — action steps when conditions become true
 4. **ELSE Sequence** — action steps when conditions become false
 
@@ -78,7 +78,11 @@ The Automations tab has three sub-tabs: **Rules** (this document), **Workers**
 (`docs/workers.md`) and **Suggested** (`docs/swarm-intelligence.md`). Rules is
 the one selected on arrival.
 
-Click **Add Rule** on the Rules sub-tab to open the rule builder.
+Click **New Rule** on the Rules sub-tab and pick the source device, or **Time /
+event** for a rule no device starts. **Add Rule** on the **Automation** tab of a
+device's window does the same for that device. For a device you first see what it
+could do — describe the rule in your own words, take a ready-made one, or wire it
+to something — and **Start from scratch** opens the empty builder shown here.
 
 ![Add Rule form showing empty condition, prerequisite, and sequence builders](./images/add-rule-form.png)
 
@@ -368,7 +372,7 @@ The trace log shows a group as one line with its members indented beneath it.
 
 ### Step 2: Prerequisites (Optional)
 
-Prerequisites check the current state of **other devices** before the rule fires. These support a **NOT** flag to negate the check.
+Prerequisites check the current state of **other devices** before the rule fires. These support a **NOT** flag to negate the check. This section and the ELSE sequence stay hidden while they are empty: **More options** shows them.
 
 ![Prerequisite builder with CHECK badge, NOT checkbox, device picker, and attribute fields](./images/prerequisite-builder.png)
 
@@ -416,9 +420,12 @@ On the wire it is `"run_mode": "queued"`; a rule without the key restarts.
 
 ## Step Types
 
+**Add step** under a sequence opens the list of steps. A sequence holds up to 15
+steps, and steps that hold others nest up to 4 deep.
+
 ### Command
 
-Sends a ZigBee command to a target device. Select the target, command, and optional value. Endpoint is auto-detected.
+Sends a command to a target device or group. Select the target, command, and optional value. Endpoint is auto-detected.
 
 ![Command step showing target device dropdown, command dropdown, and value input](./images/step-command.png)
 
@@ -446,7 +453,7 @@ Pauses the sequence for a specified number of seconds.
 
 ### Wait For
 
-Pauses until a device attribute matches a condition, with a configurable timeout. If the timeout expires, the sequence stops.
+Pauses until a device attribute matches a condition, with a configurable timeout (default 300 seconds). Supports NOT. If the timeout expires, the sequence stops.
 
 ![Wait For step with device picker, attribute, operator, value, and timeout fields](./images/step-wait-for.png)
 
@@ -458,17 +465,15 @@ An inline condition check that stops the sequence if the condition is false. Sup
 
 ### If / Then / Else (Branching)
 
-Evaluates one or more inline conditions and branches into nested THEN or ELSE paths. When a single condition is used, the AND/OR selector is hidden for a clean simple IF. Adding a second condition reveals the AND/OR logic toggle.
+**If / Else** in the step list. Evaluates one or more inline conditions and branches into nested THEN or ELSE paths. When a single condition is used, the AND/OR selector is hidden for a clean simple IF. Adding a second condition reveals the AND/OR logic toggle.
 
 ![If/Then/Else step with single inline condition, nested THEN and ELSE sequences](./images/step-if-then-else-single.png)
-
-![If/Then/Else step with multiple inline conditions and AND/OR toggle visible](./images/step-if-then-else-multi.png)
 
 Each inline condition supports NOT negation, device selection, attribute, operator, and value — identical to prerequisites but evaluated inline during sequence execution.
 
 ### Parallel
 
-Executes two or more branches concurrently. All branches run simultaneously and the step completes when all branches finish.
+**Together** in the step list. Executes two or more branches concurrently. All branches run simultaneously and the step completes when all branches finish.
 
 ![Parallel step with Branch 1 and Branch 2 containers, each with their own step builders](./images/step-parallel.png)
 
@@ -503,7 +508,8 @@ sequence carried on with its next step. It now stops everything.)
 **Snapshot** remembers how devices are right now — on or off, brightness, colour
 temperature, and a cover's position — under a name (default *before*). A later
 **Restore** step in the same rule with that name puts them back: a light that
-was on comes back on at its brightness and colour; one that was off goes off.
+was on comes back on at its brightness and colour temperature; one that was off
+goes off. A hue set by a colour command is not remembered.
 A group is remembered as the devices in it.
 
 *Flash the hall lights for the doorbell, then put them back*: Snapshot hall
@@ -511,6 +517,33 @@ lights → Repeat 3 times (off, wait 1 s, on, wait 1 s) → Restore.
 
 Snapshots are kept in memory per rule, so a restart forgets them, and a Restore
 with nothing remembered under its name does nothing but say so in the trace.
+
+### Media
+
+Drives a speaker or an OpenZone zone ([open-zone.md](open-zone.md)). Pick the
+player, then what it does:
+
+| Action | For |
+|---|---|
+| **Play Zone (saved source)** | a zone |
+| **Play Tidal**, **Play Radio** | a speaker or a zone |
+| **Announce (TTS)** | a speaker or a zone |
+| **Control** — pause, resume, stop, next, previous | a speaker or a zone |
+| **Volume**, **Volume Up/Down**, **Volume Fade** | a speaker or a zone |
+| **Zone Lock (keep out of zones)** — lock, unlock or toggle, for a set time if you like | a speaker |
+| **Device** — input, preset, sleep timer, audio output, repeat mode | a WiiM speaker |
+
+### Message
+
+Sends someone a message in ZMM, which also goes to their phone as a push
+notification. **From** is ZMM unless you pick a person.
+
+### Ask First
+
+Sends a question and runs its **IF THEY ACCEPT** steps only if the person says
+yes. Unanswered questions wait at the top of the Automations page with **Yes** and
+**No**, and lapse after **Expires** (default 60 minutes, at most a day). A restart
+forgets them. See *Offers* in `docs/swarm-intelligence.md`.
 
 ### Live values in messages
 
@@ -539,7 +572,7 @@ The editor preview shows each placeholder as ‹what will fill it›.
 
 ## Rule Card Display
 
-Each saved rule displays as a card showing conditions, prerequisites, sequence summaries, and state.
+Each saved rule displays as a card showing conditions, prerequisites, sequence summaries, and state. On the Rules sub-tab a card starts as one line; click it to open the whole rule.
 
 ![Rule card showing IF/AND conditions, CHECK prerequisites, THEN/ELSE summaries, and action buttons](./images/rule-card.png)
 
@@ -551,6 +584,9 @@ Each saved rule displays as a card showing conditions, prerequisites, sequence s
 | `unmatched` (grey)  | Conditions currently false  |
 | `init` (dark)       | Not yet evaluated           |
 | `⏳` (yellow)        | Sequence currently running  |
+
+Those are the badges in a device's window. The Rules sub-tab says `idle` for
+unmatched and `running` for ⏳, and marks a rule that is switched off `disabled`.
 
 **Action Buttons:**
 
@@ -603,7 +639,7 @@ The trace log shows real-time evaluation history for debugging automation behavi
 |---------|--------------------------------------------------------------------------|
 | Green   | SUCCESS, FIRING, COMPLETE, WAIT_MET, GATE_PASS, IF_TRUE, PARALLEL_DONE, REPEAT_DONE |
 | Red     | FAIL, ERROR, EXCEPTION, MISSING, CMD_FAIL                                |
-| Yellow  | BLOCKED, SUSTAIN_WAIT, DELAY, WAITING, RUN_SKIPPED, QUEUE_FULL           |
+| Yellow  | BLOCKED, DEFERRED, SUSTAIN_WAIT, DELAY, WAITING, RUN_SKIPPED, QUEUE_FULL           |
 | Blue    | CANCELLED, WAIT_TIMEOUT, IF_FALSE, QUEUED, DEQUEUED                      |
 
 Filter by a specific rule using the dropdown, or select **System** to see engine-level events.
@@ -806,7 +842,8 @@ turns a constrained-English sentence into the same rule dict the
 SBCs: a parse is pure-Python string work, taking microseconds and never making a
 network call.
 
-It is the **first** path tried by `POST /api/ai/automation`. Only if it cannot
+In the UI it is the **Describe it in your own words** box you see when you add a
+rule to a device. It is the **first** path tried by `POST /api/ai/automation`. Only if it cannot
 fully resolve the sentence does the caller fall back to the LLM, where one is
 configured. Either way the produced rule is identical in shape.
 

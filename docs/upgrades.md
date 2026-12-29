@@ -8,7 +8,7 @@ This is a blue-green deployment model adapted for self-hosted single-host contai
 
 1. **No registry image to pull.** ZMM is built locally per-host because the Containerfile compiles per-architecture Rust modules and per-version Python wheels. There's no `docker pull`-style pre-built image hosted somewhere.
 2. **No Kubernetes / Swarm / multi-node infrastructure.** A single Rock 5B (or similar) is the entire fleet.
-3. **No privileged container.** The container that serves the UI is fully unprivileged and must not be granted access to the host's container runtime, even via a mounted socket.
+3. **No upgrade work inside the container.** The container that serves the UI never builds, swaps or rolls back anything itself: it writes a trigger file and the host does the rest. (`build.sh` does mount the runtime socket into it, but only so the UI can manage the optional local AI containers.)
 
 The upgrade flow has to work under **all of**: root Podman + SELinux, root Podman + AppArmor, Docker, with or without systemd, on any modern Linux distro. (ZMM is rootful only — the Zigbee USB coordinator and OTBR require root — so there is no rootless case to support.) The architecture below is what falls out of those constraints.
 
@@ -18,10 +18,10 @@ The upgrade flow has to work under **all of**: root Podman + SELinux, root Podma
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│  CONTAINER (unprivileged, slirp4netns)                               │
+│  CONTAINER (never calls the runtime to upgrade itself)               │
 │  ┌────────────────────────────────────────────────────────────────┐  │
 │  │  modules/upgrade_manager.py                                    │  │
-│  │    - Polls GitHub releases/tags every 6h                       │  │
+│  │    - Polls GitHub releases every 6h                            │  │
 │  │    - Writes JSON trigger files                                 │  │
 │  │    - Polls status.json for host-side progress                  │  │
 │  │    - Stale-lock detection (PID liveness + age)                 │  │
@@ -31,8 +31,8 @@ The upgrade flow has to work under **all of**: root Podman + SELinux, root Podma
 │  │  routes/upgrade_routes.py (FastAPI)                            │  │
 │  │    GET  /api/upgrade/status                                    │  │
 │  │    POST /api/upgrade/{check,build,swap,rollback,cancel,gc}     │  │
-│  │    POST /api/upgrade/{settings,reset-status,clear-lock}        │  │
-│  │    GET  /api/upgrade/log                                       │  │
+│  │    POST /api/upgrade/{settings,rust,reset-status,clear-lock}   │  │
+│  │    GET  /api/upgrade/{log,log/raw,live-edits,manager-token}    │  │
 │  └────────────────────────────────────────────────────────────────┘  │
 │  ┌────────────────────────────────────────────────────────────────┐  │
 │  │  static/js/upgrade.js (Settings tab card)                      │  │
@@ -56,17 +56,17 @@ The upgrade flow has to work under **all of**: root Podman + SELinux, root Podma
 │  │    Fires zmm-upgrade.service oneshot on file write-close       │  │
 │  └────────────────────────────────────────────────────────────────┘  │
 │  ┌────────────────────────────────────────────────────────────────┐  │
-│  │  /opt/zmm/scripts/upgrade.sh (host orchestrator                │  │
+│  │  /opt/zmm/scripts/upgrade.sh (host orchestrator)               │  │
 │  │    - Atomic trigger consume (read → delete → parse)            │  │
-│  │    - Stale lock detection (PID alive + age check)              │  │
+│  │    - Stale lock detection (PID alive)                          │  │
 │  │    - Action dispatch: build / swap / rollback / cancel / gc    │  │
 │  │    - Signal traps for SIGTERM / SIGINT / SIGHUP                │  │
 │  │    - Captures failed container logs into build.log             │  │
 │  └────────────────────────────────────────────────────────────────┘  │
 │  ┌────────────────────────────────────────────────────────────────┐  │
 │  │  /opt/zmm/scripts/run_container.sh (run-args helper)           │  │
-│  │    - Replays build.sh's run_container() args with chosen tag   │  │
-│  │    - Auto-detects USB device by-id pattern matching            │  │
+│  │    - Sources build.sh, runs its run_container() with the tag   │  │
+│  │    - Reads the coordinator port from config.yaml               │  │
 │  │    - Conditional Bluetooth (/dev/hci0) inclusion               │  │
 │  └────────────────────────────────────────────────────────────────┘  │
 └──────────────────────────────────────────────────────────────────────┘
@@ -79,31 +79,34 @@ The upgrade flow has to work under **all of**: root Podman + SELinux, root Podma
 │    podman stop  → stop -t 45 (clean shutdown for matter-server)      │
 │    podman rename → preserve old container as -previous               │
 │    podman run   → start new container with same volumes/devices      │
-│    Health check → curl /api/system/health with 60s window            │
+│    Health check → curl /api/system/health for 300s, then 180s soak   │
 │    Remove drop-in + start <unit> → re-arm supervisor on success      │
 │    Rollback     → swap names back if run/health fails                │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-**Note:** the supervisor unit (`zigbee-matter-manager.service`) typically has
-`Restart=always`. Without disabling that for the swap window, it relaunches
-the old container the moment we stop it and binds the ports the new
-container needs. Suppression via runtime drop-in is the only reliable
+**Note:** on podman the app runs in the `zmm` pod and
+`zigbee-matter-manager.service` is a oneshot that starts the pod, so there is
+nothing to suppress and the drop-in and unit steps are skipped. On a standalone
+container (Docker) the unit has `Restart=always`. Without disabling that for the
+swap window, it relaunches the old container the moment we stop it and binds the
+ports the new container needs. Suppression via runtime drop-in is the only reliable
 mechanism — `systemctl mask` fails when the unit is a real file at
 `/etc/systemd/system/<unit>.service`.
 
 **Path note:** `/opt/zmm/scripts` is shorthand for
-`/opt/zigbee-matter-manager/scripts/`.
+`/opt/.zigbee-matter-manager/scripts/` (`$ZMM_DATA_DIR/scripts`; override with
+`ZMM_SCRIPTS_DIR`).
 
 ### Why file-based IPC instead of socket mounting
 
-The container could in theory mount the host's podman socket at `${XDG_RUNTIME_DIR}/podman/podman.sock` and drive builds via the libpod REST API. Three reasons we don't:
+The app could in theory drive builds and swaps over the host runtime's REST API. Three reasons it doesn't:
 
-1. **Privilege equivalence.** A container with the podman socket mounted is effectively root on the host — it can spawn privileged containers, mount host filesystems, etc. This breaks the security model.
+1. **Privilege equivalence.** Access to the podman socket is effectively root on the host — it can spawn privileged containers, mount host filesystems, etc. Upgrades must work without it. (`build.sh` mounts the socket when the host has one, for the [Ollama sibling container](#ollama-sibling-container); upgrades never use it.)
 2. **Runtime API divergence.** Docker and Podman expose different REST APIs. File-based triggers are runtime-agnostic.
 3. **SELinux complications.** Cross-namespace socket access requires `--security-opt label=disable` or relabelling, and the policies vary by distro.
 
-File-based IPC is boring, debuggable (`cat trigger.json`), works identically across runtimes, and requires no elevated privileges in the container.
+File-based IPC is boring, debuggable (`cat trigger.json`), works identically across runtimes, and needs no runtime access from the container.
 
 ---
 
@@ -132,11 +135,14 @@ File-based IPC is boring, debuggable (`cat trigger.json`), works identically acr
 ### On the host
 
 ```
-opt/zigbee-matter-manager/scripts/   # SELinux usr_t — systemd can execute these
-├── upgrade.sh                       # orchestrator
-└── run_container.sh                 # run-args replayer
-
-~/.zigbee-matter-manager/            # data dir (admin_home_t — readable, not executable)
+/opt/.zigbee-matter-manager/         # data dir (ZMM_DATA_DIR)
+├── scripts/                         # run by the systemd units
+│   ├── upgrade.sh                   # orchestrator
+│   ├── run_container.sh             # starts a container from a given image
+│   ├── install_watcher.sh           # (re)installs these scripts and the units
+│   └── build.sh                     # copy, sourced by run_container.sh
+├── upgrade_build/                   # clone of the version being built (ZMM_APP_DIR)
+├── config/                          # bind-mounted at /app/config
 ├── data/upgrade/                    # bind-mounted into container at /app/data/upgrade/
 │   ├── trigger                      # (transient)
 │   ├── status.json
@@ -147,10 +153,14 @@ opt/zigbee-matter-manager/scripts/   # SELinux usr_t — systemd can execute the
 └── logs/
     └── upgrade_watcher.log          # systemd-execed upgrade.sh writes here
 
-/etc/systemd/system/                 # OR ~/.config/systemd/user/
+/etc/systemd/system/
 ├── zmm-upgrade.path                 # PathChanged=... → triggers .service
-└── zmm-upgrade.service              # Type=oneshot, ExecStart=/opt/zigbee-matter-manager/scripts/upgrade.sh
+└── zmm-upgrade.service              # Type=oneshot, ExecStart=/opt/.zigbee-matter-manager/scripts/upgrade.sh
 ```
+
+`install_watcher.sh` also installs the ZMM Manager's host helpers (OS updates,
+Beekeeper firewall, sidecar autostart, Coral driver) as further `zmm-*` units
+and scripts beside these.
 
 ### State separation rationale
 
@@ -219,7 +229,7 @@ States:
 | State | Source of truth | Set by | Cleared by |
 |:------|:----------------|:-------|:-----------|
 | `idle` | both | swap success, reset_status | — |
-| `checking` | app (transient) | periodic_check_loop | check completes |
+| `checking` | app | reserved — a GitHub check does not currently set it | — |
 | `building` | both | request_build → write_status | upgrade.sh do_build completion |
 | `ready_to_swap` | host status | upgrade.sh do_build success | request_swap |
 | `swapping` | both | request_swap → write_status | health check pass/fail |
@@ -272,7 +282,7 @@ Unit=zmm-upgrade.service
 ### Consume side (bash)
 
 ```bash
-# /opt/zigbee-matter-manager/scripts/upgrade.sh: consume_trigger()
+# /opt/.zigbee-matter-manager/scripts/upgrade.sh: consume_trigger()
 consume_trigger() {
     [[ -f "$TRIGGER_FILE" ]] || return 1
 
@@ -305,10 +315,10 @@ The Python side (in the container) checks the lock before writing a trigger, ret
 
 ### Stale lock detection
 
-A lock can become stale if upgrade.sh is killed by SIGKILL (the only signal the EXIT trap can't catch). Both the Python and Bash sides implement the same staleness algorithm:
+A lock can become stale if upgrade.sh is killed by SIGKILL (the only signal the EXIT trap can't catch). Two checks find that:
 
-1. **PID liveness check** — `kill -0 $PID` (or `os.kill(pid, 0)` in Python). If the holder PID is dead, the lock is stale.
-2. **Age check** — if the lock is older than 60 minutes (longer than any legitimate build), treat as stale.
+1. **PID liveness check** (both sides) — `kill -0 $PID` (or `os.kill(pid, 0)` in Python). If the holder PID is dead, the lock is stale.
+2. **Age check** (Python only) — if the lock is older than 60 minutes, treat as stale.
 
 Either condition triggers automatic clearing. The user can also force-clear via `POST /api/upgrade/clear-lock` (which still refuses to clear a *live* lock — the safety guard remains).
 
@@ -319,34 +329,36 @@ Either condition triggers automatic clearing. The user can also force-clear via 
 The `build` action triggered when the user clicks "Build" in the UI:
 
 ```
-1. Validate payload (target_version, architecture, repo)
+1. Validate payload (target_version)
 2. Reset build.log
 3. Write status: building / 5% / "Preparing"
-4. git clone --depth 1 --branch v${target_version} ${repo} ${work_dir}
+4. git clone --depth 1 --branch v${target_version} ${REPO_URL} ${work_dir}
    - Falls back to non-v-prefixed tag if first attempt fails
-5. Stamp VERSION file into the clone
+5. Stamp VERSION file into the clone, then generate its Containerfile
+   (the target tag's build.sh write_containerfile(), with the Rust markers)
 6. Write status: building / 20% / "Compiling image (varies by host hardware)"
-7. podman build --format docker --build-arg BUILD_JOBS=${nproc} \
+7. podman build --format docker --build-arg BUILD_JOBS=${nproc, at most 8} \
      --tag ${image}:${version}-${arch} \
      --file ${work_dir}/Containerfile ${work_dir}
    - status updated live from the builder's step counters (20–85%)
    - killed and marked failed past build_max_hours (default 3)
 8. podman tag ${image}:${version}-${arch} ${image}:latest-${arch}
 9. Tag every named stage as ${image}-stage-<stage>:cache
-10. Write status: ready_to_swap / 100% / "Image ready"
-11. Clean up clone directory
+10. Write status: ready_to_swap / 100% / "Image ready — awaiting swap"
 ```
+
+The clone stays in `upgrade_build/` until a successful swap clears it (keeping `build.sh` and `scripts/`).
 
 Build time depends entirely on host hardware:
 - **x86_64 NUC / desktop**: ~2 minutes with warm cache
 - **Rock 5B (aarch64)**: 3–8 minutes with warm cache
 - **Cold cache (any host)**: 15–35 minutes (full toolchain rebuild; a 4-job amd64 host measured 33.6 min, most of it the OTBR compile)
 
-The first 9–11 layers are usually cached from the previous build (apt packages, OpenThread bootstrap, Python deps, Rust toolchain), so only `COPY . .` and onward actually run on a warm cache. The "varies by host hardware" status text deliberately avoids quoting a number — empirical times across the Rock 5B, NUC, and Unraid hosts span an order of magnitude.
+The earlier stages (apt packages, OpenThread, Python deps, Rust toolchain) are usually cached from the previous build, so only `COPY . .` and onward actually run on a warm cache. The "varies by host hardware" status text deliberately avoids quoting a number — empirical times across the Rock 5B, NUC, and Unraid hosts span an order of magnitude.
 
 ### Build cache behaviour
 
-Critical detail: the build cache lives in `~/.local/share/containers/storage/` (rootless) or `/var/lib/containers/storage/` (root). It persists across upgrades. This is what makes incremental upgrades fast — the per-version delta is only the layers downstream of `COPY . .` (lines 19–26 of the Containerfile).
+Critical detail: with podman the build cache lives in root's `/var/lib/containers/storage/`. It persists across upgrades. This is what makes incremental upgrades fast — the per-version delta is only the layers from `COPY . .` onward.
 
 If the cache becomes corrupted, `podman system prune -a` will force a full rebuild on the next upgrade (worst case: a 35-minute first build).
 
@@ -355,7 +367,7 @@ If the cache becomes corrupted, `podman system prune -a` will force a full rebui
 - Stages were tagged only after a *successful* build. A failed or cancelled build left finished stages (the OTBR and wheel compiles) dangling for the next sweep. The sweep now spares dangling images younger than `dangling_min_age_h` (default 48, in `version.json`). Tagging on the failure path was rejected: `--target <stage>` resumes an unfinished stage rather than labelling a finished one, which on cancel restarts the compile the user just stopped.
 - The tag list was hardcoded, so any newly added stage was never tagged. It is now read from the Containerfile's `FROM … AS <name>` lines.
 
-**An upgrade is performed by the outgoing version's `upgrade.sh`.** A fix to `upgrade.sh` itself takes effect one upgrade later. The Containerfile is the exception: it is generated by the *target* tag's `build.sh`, so Containerfile changes apply to the very next build.
+**A build is performed by the outgoing version's `upgrade.sh`.** A fix to its build step takes effect one upgrade later. Generating the Containerfile sources the target's `build.sh`, which re-runs `install_watcher.sh` if the host's copies of the scripts differ, so the swap that follows already uses the target's `upgrade.sh`. The Containerfile is the exception: it is generated by the *target* tag's `build.sh`, so Containerfile changes apply to the very next build.
 
 ### Base images are pinned by digest
 
@@ -388,18 +400,24 @@ The most operationally-sensitive part of the system. Every step has a failure mo
 1. Verify target image exists (podman image inspect)
 2. Verify current container exists (podman inspect)
 3. Capture current image tag and version (for rollback)
-4. Suppress supervisor auto-restart                 [STEP A]
+4. Suppress supervisor auto-restart (standalone)    [STEP A]
 5. podman stop -t 45 ${name}                        [STEP B]
-6. Rename old: podman rename ${name} ${name}-previous
+6. Rename old: podman rename ${name} ${name}-previous,
+   then wait for ports 8000 and 5580 to free
 7. Write status: swapping / 60% / "Starting new container"
 8. RUNTIME=podman IMAGE_TAG=... bash run_container.sh   [STEP C]
 9. (if step 8 fails) capture failed container logs      [STEP D]
 10. Write status: swapping / 80% / "Health-checking"
-11. Poll health URL until 200 OR HEALTH_TIMEOUT (60s default)  [STEP E]
-12. (if health fails) rollback: stop new, rm new, rename previous back
-13. Restore supervisor: remove drop-in, daemon-reload, systemctl start
-14. Update version.json: current/previous version + image tags
-15. Write status: idle / 100% / "Upgrade complete"
+11. Poll health until the target version is ready, or HEALTH_TIMEOUT
+    (300s default)                                  [STEP E]
+    then watch it for STABILITY_SOAK (180s default) [STEP E2]
+12. (if either fails) rollback: stop new, rm new, rename previous back
+13. Update version.json: current/previous version + image tags
+14. Restore supervisor: remove drop-in, daemon-reload, systemctl start
+    In the pod instead: remove ${name}-previous (its image is kept)
+15. Refresh the host scripts if the new version's are newer, move the
+    ZMM Manager sidecar to the new image, clear the clone, prune images
+16. Write status: idle / 100% / "Upgrade complete"
 ```
 
 ### Build stages and their cache
@@ -1312,8 +1330,8 @@ Restarting via systemctl requires the service user to have passwordless sudo for
 those specific commands:
 
 ```
-sean ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart zigbee_manager
-sean ALL=(ALL) NOPASSWD: /usr/bin/systemctl status zigbee_manager
+<user> ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart zigbee_matter_manager
+<user> ALL=(ALL) NOPASSWD: /usr/bin/systemctl status zigbee_matter_manager
 ```
 
 ## Disaster recovery from the manager

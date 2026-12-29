@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/python-3.8+-blue?logo=python&logoColor=white" alt="Python 3.8+">
+  <img src="https://img.shields.io/badge/python-3.12-blue?logo=python&logoColor=white" alt="Python 3.12">
   <img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
   <img src="https://img.shields.io/badge/zigpy-bellows-orange" alt="zigpy">
   <img src="https://img.shields.io/badge/Matter-WiFi%20%7C%20Thread-7B61FF" alt="Matter">
   <img src="https://img.shields.io/badge/Home_Assistant-MQTT-41BDF5?logo=homeassistant&logoColor=white" alt="Home Assistant">
   <img src="https://img.shields.io/badge/DuckDB-telemetry-FFF000?logo=duckdb&logoColor=black" alt="DuckDB">
-  <img src="https://img.shields.io/badge/Rust-CPC%20%7C%20EQ%20%7C%20appender-000000?logo=rust&logoColor=white" alt="Rust">
+  <img src="https://img.shields.io/badge/Rust-EQ%20%7C%20Hue%20%7C%20appender-000000?logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/Android-companion%20app-3DDC84?logo=android&logoColor=white" alt="Android">
   <img src="https://img.shields.io/badge/license-GPL--3.0-green" alt="License">
 </p>
@@ -80,8 +80,11 @@ curl -fsSL https://raw.githubusercontent.com/oneofthemany/ZigBee-Matter-Manager/
 # if you know the device
 curl -fsSL https://raw.githubusercontent.com/oneofthemany/ZigBee-Matter-Manager/main/build.sh | sudo bash -s -- --usb /dev/ttyUSB0
 
+# add the Media tab's equaliser and the beat detection for Hue strips (a small, fast compile)
+curl -fsSL https://raw.githubusercontent.com/oneofthemany/ZigBee-Matter-Manager/main/build.sh | sudo bash -s -- --with-eq --with-huesync
+
 # large/enterprise networks — bake the Rust telemetry appender into the image
-# (adds ~3–5 min to the build for the Rust toolchain + maturin compile)
+# (adds ~5–15 min to the build; also brings in the Hue Sync controller)
 curl -fsSL https://raw.githubusercontent.com/oneofthemany/ZigBee-Matter-Manager/main/build.sh | sudo bash -s -- --with-appender --usb /dev/ttyUSB0
 ```
 
@@ -93,20 +96,7 @@ curl -fsSL https://raw.githubusercontent.com/oneofthemany/ZigBee-Matter-Manager/
 ```
 Also be aware that the compile time will take about 15-25 mins depending on the device you are installing it on, as there is a lot going on — go have a cup of something 😃
 
-### Python VENV — soon to be deprecated
-```bash
-# Clone the repository
-git clone https://github.com/oneofthemany/ZigBee-Matter-Manager/tree/venv.git
-cd ZigBee-Matter-Manager
-
-# Run the automated deployment (sets up venv, systemd service, user)
-sudo bash deploy.sh
-
-# Start the service
-sudo systemctl start zigbee-matter-manager
-```
-
-Open **http://YOUR_IP:8000** in your browser (or **https://** once you enable SSL in Settings). The **[ZMM Manager](#-zmm-manager-the-sidecar)** sidecar comes up alongside it on **`:8001`**, and stays reachable even when the app is not.
+Open **https://YOUR_IP:8000** in your browser and accept the warning: HTTPS is always on, with a self-signed certificate made at install unless you point `web.ssl` at your own. The **[ZMM Manager](#-zmm-manager-the-sidecar)** sidecar comes up alongside it on **`:8001`**, and stays reachable even when the app is not.
 
 On first boot, if `channel`, `pan_id`, `extended_pan_id`, or `network_key` are absent or placeholder values, the system will **auto-generate valid random credentials** and write them to `config.yaml` before starting the radio. No manual YAML editing required for initial setup.
 
@@ -115,13 +105,13 @@ The first install also sets up the **in-app upgrade watcher** (a small host-side
 ### Prerequisites
 
 - Linux with Podman (preferred) or Docker, plus `root` access — the installer runs entirely as root (rootful podman is required for USB coordinator access, OTBR network namespaces and the host systemd units)
-- Python 3.8+
+- `git` and `curl` on the host — everything else, Python 3.12 included, is in the container image
 - An MQTT broker (e.g. Mosquitto) — for Home Assistant support
 - A supported Zigbee coordinator (auto-detected on first boot). Recognised families:
   - **EZSP / EmberZNet** (Silicon Labs EFR32) — e.g. **Nabu Casa Home Assistant Connect ZBT-2**, **Nabu Casa SkyConnect**, Sonoff Zigbee Dongle Plus-E, Elelabs, Nortek HUSBZB-1, CP210x-based sticks
   - **ZNP / Z-Stack** (Texas Instruments CC2531 / CC2538 / CC2652, Electrolama zzh)
   - **deCONZ** (Dresden Elektronik ConBee II / III, RaspBee)
-- **Optional for Matter:** `python-matter-server[server]` pip package, IPv6-enabled network
+- **Optional for Matter:** an IPv6-enabled network (`python-matter-server` is already in the image)
 - **Optional for multi-speaker sync:** a microphone (USB or built-in) for the chirp-based Cast speaker-sync calibration — passed through automatically via `/dev/snd`
 - **Optional for a local LLM:** the AI settings tab assesses the host and will tell you honestly whether one is viable (see [AI Assistant](#-ai-assistant--local-llm))
 
@@ -192,8 +182,8 @@ See **[docs/matter.md](docs/matter.md)** for the full reference, and **[docs/mul
 
 The **Sonoff Zigbee Dongle Plus-E (MG24)** running MultiPAN RCP firmware serves both the Zigbee mesh and the Thread network concurrently — halving your USB port requirement for Matter-over-Thread households.
 
-- **Single radio, two protocols** — MG24 acts as a Zigbee NCP for zigpy/bellows *and* as a Radio Co-Processor for OpenThread, multiplexed over one serial link using CPC/HDLC framing
-- **Rust framing module** — `modules/tdm/zmm_cpc/` (PyO3/maturin) implements the CPC/HDLC wire format (`FLAG EP LEN_LO LEN_HI CTRL HCS(2)`, CRC-16/XMODEM)
+- **Single radio, two protocols** — MG24 acts as a Zigbee NCP for zigpy/bellows *and* as a Radio Co-Processor for OpenThread, multiplexed over one serial link by Silicon Labs' CPC daemon
+- **Silicon Labs daemons, managed** — `modules/multipan.py` runs `cpcd` (the serial multiplexer) and `zigbeed` (the Zigbee stack) as supervised subprocesses, and points bellows at `zigbeed`'s socket
 - **In-process PTY bridge** — `modules/pty_bridge.py` replaces `socat` with an asyncio PTY↔TCP relay: no external binary, per-frame logging, lifecycle tied to the MultiPAN manager
 - **Embedded OpenThread Border Router** — `otbr-agent` runs inside the container, bound to the MG24 via D-Bus
 - **Dongle Jedi setup wizard** — guided first-boot flow that detects the dongle, confirms firmware, forms or joins a Thread network, and writes the dataset into `config.yaml`
@@ -232,7 +222,8 @@ For full documentation see **[docs/automations.md](docs/automations.md)**.
 
 ### 🦺 Workers
 
-The Automations tab has two sub-tabs: **Rules**, above, and **Workers**.
+The Automations tab has three sub-tabs: **Rules**, above, **Workers**, and
+**Suggested** ([below](#-swarm-intelligence)).
 
 A rule can only react to something a device did. A worker is the other half:
 household state a person or a rule sets deliberately, and that any rule can then
@@ -273,12 +264,12 @@ Swarm Intelligence is the layer that does.
 Every device — Zigbee, Matter, Wi-Fi, a presence user, the weather — is reduced
 to the same shape: a list of **offers**. A **trigger** is an edge worth waking a
 rule on, a **condition** is a state worth testing, an **action** is a command
-worth sending. Because they all speak one vocabulary of **35 capabilities**, any
+worth sending. Because they all speak one vocabulary of **43 capabilities**, any
 device composes with any other: the wiring between two devices is *derived*, not
 enumerated, so a device nobody anticipated is usable the moment its capabilities
 resolve.
 
-- **Stigmergy patterns** — 33 named shapes shipped across lighting, climate,
+- **Stigmergy patterns** — 81 named shapes shipped across lighting, climate,
   security, safety, energy, presence, maintenance and convenience. Data, not
   code: a new one is a JSON file, and yours override the shipped set by id
 - **Add Rule suggests** — pick a device and it offers what that device could
@@ -312,7 +303,7 @@ resolve.
 
 ```bash
 # Why isn't the suggestion I expected showing up?
-curl localhost:8000/api/swarm/diagnostics
+curl -k -H "Authorization: Bearer YOUR_TOKEN" https://localhost:8000/api/swarm/diagnostics
 python3 -m modules.swarm.doctor --explain presence_light_when_dark
 ```
 
@@ -707,7 +698,7 @@ See **[docs/upgrades.md](docs/upgrades.md)**.
 
 ## 🌐 Web Interface
 
-Access at **http://YOUR_IP:8000**. All tabs update in real time over the WebSocket. The separate [ZMM Manager](#-zmm-manager-the-sidecar) surface lives on `:8001`.
+Access at **https://YOUR_IP:8000**. All tabs update in real time over the WebSocket. The separate [ZMM Manager](#-zmm-manager-the-sidecar) surface lives on `:8001`.
 
 | Tab | Description |
 |:---|:---|
@@ -795,7 +786,7 @@ Access at **http://YOUR_IP:8000**. All tabs update in real time over the WebSock
 | **Presence** | `presence_users.py`, `places.py`, `zones.py` | People, shared geofences, RSSI room occupancy |
 | **Auth** | `auth.py`, `auth_mfa.py`, `auth_network.py` | Users, groups, scopes, tokens, TOTP, LAN classification |
 | **Telemetry** | `modules/telemetry_db.py` (DuckDB) | Time-series metrics, packet stats, device states, spectrum |
-| **MultiPAN** | `modules/tdm/zmm_cpc/` (Rust), `pty_bridge.py`, `multipan.py` | CPC/HDLC framing, PTY↔TCP relay, concurrent Zigbee + Thread |
+| **MultiPAN** | `multipan.py`, `pty_bridge.py` | Runs `cpcd`, `zigbeed` and `otbr-agent`; PTY↔TCP relay; concurrent Zigbee + Thread |
 | **Upgrade Manager** | `modules/upgrade_manager.py` + `/opt/zmm/` | Tag polling, blue-green build/swap with health-check rollback |
 | **ZMM Manager** | `manager/` (FastAPI on `:8001`) | Always-on sidecar: watchdog, container control, rollback, host OS, log streaming, disaster recovery |
 | **Editor Safety** | `test_recovery.py`, `safe_deploy.py`, `live_edits.py`, `boot_guard.py` | Batch rollback, health-gated deploy, boot-time revert |

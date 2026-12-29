@@ -2,7 +2,6 @@
 ├── __init__.py
 │
 ├── core.py
-├── deploy.sh
 ├── device.py
 ├── main.py
 ├── mqtt.py

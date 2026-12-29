@@ -16,7 +16,7 @@
 
 ## Overview
 
-The **MQTT Explorer** is a powerful debugging and monitoring tool integrated into the Zigbee Manager Gateway. It provides real-time visibility into all MQTT traffic flowing through your broker, making it an essential tool for:
+The **MQTT Explorer** is a powerful debugging and monitoring tool integrated into ZigBee Matter Manager. It provides real-time visibility into all MQTT traffic flowing through your broker, making it an essential tool for:
 
 - 🔍 **Debugging device communication** - See exactly what messages devices are sending and receiving
 - 📊 **Monitoring Home Assistant integration** - Verify MQTT discovery and command topics
@@ -135,18 +135,18 @@ The MQTT Explorer interface is divided into two main columns:
 **Steps:**
 
 1. Click **Start** button to begin monitoring
-2. In the **Topic Filter**, enter: `zigbee/+/state`
+2. In the **Topic Filter**, enter: `zigbee_manager/+`
 3. Watch as device state messages appear
 
 > **Message table showing:** 
 > ```
 > Time          Topic                              Payload
-> 14:23:45.123  zigbee/Living_Room_Light/state    {"state":"ON","brightness":254}
-> 14:23:46.234  zigbee/Bedroom_Sensor/state       {"occupancy":true,"temperature":22.5}
-> 14:23:47.345  zigbee/Kitchen_Switch/state       {"state":"OFF"}
+> 14:23:45.123  zigbee_manager/Living_Room_Light    {"state":"ON","brightness":254}
+> 14:23:46.234  zigbee_manager/Bedroom_Sensor       {"occupancy":true,"temperature":22.5}
+> 14:23:47.345  zigbee_manager/Kitchen_Switch       {"state":"OFF"}
 > ```
 >
-> - All messages match the `zigbee/+/state` pattern
+> - All messages match the `zigbee_manager/+` pattern
 > - Different devices shown
 > - Real-time timestamps
 > - JSON payloads visible
@@ -196,9 +196,9 @@ The MQTT Explorer interface is divided into two main columns:
 **Steps:**
 
 1. Start monitoring
-2. Topic Filter: `zigbee/Living_Room_Light/#`
+2. Topic Filter: `zigbee_manager/Living_Room_Light/#`
 3. In Publish Form:
-    - Topic: `zigbee/Living_Room_Light/set`
+    - Topic: `zigbee_manager/Living_Room_Light/set`
     - Payload: `{"state": "ON", "brightness": 128}`
     - QoS: 1
 4. Click **Publish**
@@ -210,12 +210,12 @@ The MQTT Explorer interface is divided into two main columns:
 
 > **Split view showing:**
 > ```
-> 14:30:01.123  zigbee/Living_Room_Light/set    {"state":"ON","brightness":128}  QoS 1
-> 14:30:01.234  zigbee/Living_Room_Light/state  {"state":"ON","brightness":128}  QoS 0
+> 14:30:01.123  zigbee_manager/Living_Room_Light/set    {"state":"ON","brightness":128}  QoS 1
+> 14:30:01.234  zigbee_manager/Living_Room_Light  {"state":"ON","brightness":128}  QoS 0
 > ```
 >
 > **Bottom: Publish Form**
-> - Topic field shows: `zigbee/Living_Room_Light/set`
+> - Topic field shows: `zigbee_manager/Living_Room_Light/set`
 > - Payload shows: `{"state": "ON", "brightness": 128}`
 > - QoS: 1 selected
 > - Success toast: "✓ Message published"
@@ -244,9 +244,9 @@ The MQTT Explorer interface is divided into two main columns:
 > Search: "motion" [x]
 > 
 > Time          Topic                           Payload
-> 14:35:01.123  zigbee/Hallway_Sensor/state    {"motion":true,"occupancy":true}
-> 14:35:15.234  zigbee/Hallway_Sensor/state    {"motion":false,"occupancy":false}
-> 14:35:42.345  zigbee/Bedroom_Sensor/state    {"motion":true,"occupancy":true}
+> 14:35:01.123  zigbee_manager/Hallway_Sensor    {"motion":true,"occupancy":true}
+> 14:35:15.234  zigbee_manager/Hallway_Sensor    {"motion":false,"occupancy":false}
+> 14:35:42.345  zigbee_manager/Bedroom_Sensor    {"motion":true,"occupancy":true}
 > ```
 >
 > - Search term "motion" highlighted in UI
@@ -303,45 +303,47 @@ MQTT Explorer supports standard MQTT wildcards:
 
 Matches exactly one topic level:
 
-**Pattern:** `zigbee/+/state`
+**Pattern:** `zigbee_manager/+/set`
 
 **Matches:**
-- ✅ `zigbee/Living_Room_Light/state`
-- ✅ `zigbee/Bedroom_Sensor/state`
-- ❌ `zigbee/state` (missing level)
-- ❌ `zigbee/Living_Room_Light/motion/state` (too many levels)
+- ✅ `zigbee_manager/Living_Room_Light/set`
+- ✅ `zigbee_manager/Bedroom_Lamp/set`
+- ❌ `zigbee_manager/set` (missing level)
+- ❌ `zigbee_manager/group/Living_Room/set` (too many levels)
+
+A wildcard stands for a whole level. `zigbee_manager/Living_Room_+` matches nothing: to find names that start the same, use the search box.
 
 **Use Cases:**
-- All device states: `zigbee/+/state`
-- All device commands: `zigbee/+/set`
-- Specific cluster: `homeassistant/light/+/config`
+- All device states: `zigbee_manager/+`
+- All device commands: `zigbee_manager/+/set`
+- Discovery for one entity type: `homeassistant/light/+/+/config`
 
 #### Multi-Level Wildcard (#)
 
 Matches zero or more topic levels:
 
-**Pattern:** `zigbee/#`
+**Pattern:** `zigbee_manager/#`
 
 **Matches:**
-- ✅ `zigbee/state`
-- ✅ `zigbee/Living_Room_Light/state`
-- ✅ `zigbee/Living_Room_Light/motion/state`
-- ✅ `zigbee/group/Living_Room/set`
+- ✅ `zigbee_manager/Living_Room_Light`
+- ✅ `zigbee_manager/Living_Room_Light/set`
+- ✅ `zigbee_manager/bridge/state`
+- ✅ `zigbee_manager/group/Living_Room/set`
 - ❌ `homeassistant/sensor/zigbee` (different root)
 
 **Use Cases:**
-- All Zigbee topics: `zigbee/#`
+- All Zigbee topics: `zigbee_manager/#`
 - All HA discovery: `homeassistant/#`
-- All device subtopics: `zigbee/Living_Room_Light/#`
+- All device subtopics: `zigbee_manager/Living_Room_Light/#`
 
 #### Combining Wildcards
 
-**Pattern:** `homeassistant/+/zigbee_+/config`
+**Pattern:** `homeassistant/sensor/+/linkquality/#`
 
 **Matches:**
-- ✅ `homeassistant/light/zigbee_abc123/config`
-- ✅ `homeassistant/sensor/zigbee_def456/config`
-- ❌ `homeassistant/light/hue_abc123/config` (not zigbee_)
+- ✅ `homeassistant/sensor/00abc123/linkquality/config`
+- ✅ `homeassistant/sensor/00def456/linkquality/config`
+- ❌ `homeassistant/light/00abc123/light/config` (not a sensor)
 
 > **Help panel showing:** 
 >
@@ -349,11 +351,11 @@ Matches zero or more topic levels:
 > ```
 > Pattern                      Description
 > ─────────────────────────────────────────────
-> zigbee/+/state               All device states
-> zigbee/Living_Room_+/#       All Living Room devices
+> zigbee_manager/+                     All device states
+> zigbee_manager/Living_Room_Light/#   One device, state and commands
 > homeassistant/#              All HA topics
-> +/+/+/set                    All commands (any depth)
-> zigbee/+/availability        Device online/offline
+> zigbee_manager/group/+/set           All group commands
+> zigbee_manager/bridge/state          Hub online/offline
 > ```
 
 ### 2. Message Export (Planned)
@@ -399,7 +401,7 @@ Combine MQTT Explorer with other gateway features:
 >
 > **Tab 1: MQTT Explorer**
 > - Shows MQTT message for motion sensor
-> - Topic: `zigbee/Hallway_Sensor/state`
+> - Topic: `zigbee_manager/Hallway_Sensor`
 > - Payload: `{"occupancy": true}`
 >
 > **Tab 2: Debug Log**
@@ -529,14 +531,14 @@ mosquitto_sub -h localhost -t '#' -v
 **Problem:** Filter too restrictive
 
 **Example:**
-- Filter: `zigbee/Living_Room_Light/state`
+- Filter: `zigbee_manager/Living_Room_Light`
 - No messages appear
 - Device name is actually: `Living_Room_Light_1`
 
 **Solution:**
-- Use wildcard: `zigbee/Living_Room_+/state`
-- Or clear filter to see all topics
-- Click topic in message to copy exact name
+- Clear the topic filter and type part of the name in the search box
+- Click the message to open it and copy the exact topic
+- Check the first level is your own base topic (Settings → MQTT → Base Topic)
 
 #### 3. Check Browser Console
 
@@ -656,8 +658,8 @@ Expected:   Actual (possible):
 
 **Valid topics:**
 ```
-✅ zigbee/test
-✅ zigbee/Living_Room_Light/set
+✅ zigbee_manager/test
+✅ zigbee_manager/Living_Room_Light/set
 ✅ custom/topic/123
 ❌ zigbee test (space)
 ❌ $SYS/broker (reserved)
@@ -726,7 +728,7 @@ Step 1: Start with no filter (#)
         → Observe traffic patterns
         → Identify relevant topics
 
-Step 2: Add topic filter (e.g., zigbee/+/state)
+Step 2: Add topic filter (e.g., zigbee_manager/+)
         → Focus on device states
         → Reduce noise
 
@@ -739,11 +741,11 @@ Step 3: Add search filter (e.g., "error")
 
 | Goal | Topic Filter | Search Filter |
 |------|-------------|---------------|
-| Debug specific device | `zigbee/Device_Name/#` | (empty) |
+| Debug specific device | `zigbee_manager/Device_Name/#` | (empty) |
 | Find errors | `#` | `error` or `failed` |
 | Monitor HA integration | `homeassistant/#` | (empty) |
-| Track state changes | `zigbee/+/state` | specific IEEE |
-| Check availability | `zigbee/+/availability` | (empty) |
+| Track state changes | `zigbee_manager/+` | attribute name, e.g. `temperature` |
+| Check availability | `zigbee_manager/+` | `"available": false` |
 
 ### 3. Message Inspection Tips
 
@@ -798,7 +800,7 @@ Step 3: Add search filter (e.g., "error")
 
 **Example - Checking Format:**
 ```
-1. Filter to: zigbee/Working_Light/set
+1. Filter to: zigbee_manager/Working_Light/set
 2. Send command via HA
 3. See format in MQTT Explorer
 4. Copy format for test device
@@ -815,7 +817,7 @@ Step 3: Add search filter (e.g., "error")
 max_messages=500
 
 # More aggressive filtering
-topic_filter="zigbee/problem_device/#"
+topic_filter="zigbee_manager/problem_device/#"
 
 # Monitor in bursts
 # 1. Start monitoring
@@ -858,11 +860,11 @@ topic_filter="zigbee/problem_device/#"
 #### Commands Not Received
 
 ```
-1. Filter: zigbee/Device_Name/#
+1. Filter: zigbee_manager/Device_Name/#
 2. Send command from HA
 3. Should see TWO messages:
-   - Command: zigbee/Device_Name/set (QoS 1)
-   - State: zigbee/Device_Name/state (QoS 0)
+   - Command: zigbee_manager/Device_Name/set (QoS 1)
+   - State: zigbee_manager/Device_Name (QoS 0)
 4. If only state appears, gateway isn't receiving commands
 5. Check HA MQTT integration config
 ```
@@ -871,7 +873,7 @@ topic_filter="zigbee/problem_device/#"
 
 ```
 1. Trigger device (motion, button press, etc.)
-2. Filter: zigbee/Device_Name/state
+2. Filter: zigbee_manager/Device_Name
 3. Should see state update within 1 second
 4. If delayed >5 seconds, check:
    - Device battery
@@ -951,7 +953,7 @@ A proper export feature is planned.
 
 **Example:**
 ```
-Topic: zigbee/Living_Room_Light/state
+Topic: zigbee_manager/Living_Room_Light
 Payload: {"state":"ON"}
 Retained: Yes
 
@@ -997,11 +999,11 @@ Matches:
 
 **Combined:**
 ```
-Pattern: zigbee/+/sensor/#
+Pattern: zigbee_manager/+/sensor/#
 Matches:
-  ✅ zigbee/bedroom/sensor/temperature
-  ✅ zigbee/livingroom/sensor/motion/state
-  ❌ zigbee/sensor (missing level)
+  ✅ zigbee_manager/bedroom/sensor/temperature
+  ✅ zigbee_manager/livingroom/sensor/motion/state
+  ❌ zigbee_manager/sensor (missing level)
 ```
 
 ### Troubleshooting Questions
@@ -1048,7 +1050,7 @@ Matches:
 
 **Workaround:** Bookmark with query params (future feature):
 ```
-http://localhost:8000/?mqtt_filter=zigbee/+/state
+https://YOUR_IP:8000/?mqtt_filter=zigbee_manager/+
 ```
 
 ### Integration Questions
@@ -1124,7 +1126,7 @@ curl http://localhost:8000/api/mqtt_explorer/messages?limit=100
 # Publish message
 curl -X POST http://localhost:8000/api/mqtt_explorer/publish \
   -H "Content-Type: application/json" \
-  -d '{"topic":"zigbee/test","payload":"hello"}'
+  -d '{"topic":"zigbee_manager/test","payload":"hello"}'
 
 # Get statistics
 curl http://localhost:8000/api/mqtt_explorer/stats
