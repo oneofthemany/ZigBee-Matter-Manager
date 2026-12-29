@@ -355,7 +355,8 @@ that device.
   free its slot, and is sent without a bind; list deletes first.
 - **Accepted.** A setting counts as set only once the device took it: the
   write is answered SUCCESS *and* reading the attribute back gives the value
-  written (`zmm_settings.write_checked`). Entry settings, unnamed `raw_`
+  written (`zmm_settings.write_checked`). `external_temp` may read back up to
+  0.1 °C out, since valves round the room temperature they are sent. Entry settings, unnamed `raw_`
   controls and handler settings (`handler_setting`: occupancy timeout,
   sensitivity and LED, OnOff startup, Aqara) share the rule. Each gets one
   verdict:
@@ -380,9 +381,10 @@ that device.
   A refusal then drops it; a write that times out again waits for the next
   wake. A write it took but whose read-back it slept through waits to be
   *confirmed* (`_CONFIRM`): at the next wake it is read, not written again,
-  and shown only if it matches. A full Reconfigure it answered none of is
-  queued too (`_RECONFIGURE`) and runs, observed, at its next frame, at most
-  once every `_RECONF_RETRY_SEC`. The Configuration form shows the waiting
+  and shown only if it matches. A set-up or Reconfigure it missed any step of
+  is queued too (`_RECONFIGURE`) and runs again, observed, at its next frame,
+  up to 5 times, at most once every `_RECONF_RETRY_SEC` (device-ops.md, "A
+  set-up cut short by sleep"). The Configuration form shows the waiting
   value and says so. The queue persists to `settings_queue.json` under the
   data dir (`ZMM_DATA_DIR`), written atomically off the event loop, so a
   restart keeps it. A caller can also ask for settings to

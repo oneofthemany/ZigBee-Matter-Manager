@@ -10,6 +10,7 @@ import asyncio
 
 from zigpy.zcl.foundation import Status as ZCLStatus
 
+from modules import device_ops
 from .base import ClusterHandler, register_handler
 
 logger = logging.getLogger("handlers.hvac")
@@ -199,7 +200,7 @@ class ThermostatHandler(ClusterHandler):
         # mutating the class attribute (which is shared across devices).
         self.REPORT_CONFIG = report_config
 
-        await super().configure()
+        bound = await super().configure()
 
         # Init attribute read (was the second configure's body)
         init_attrs = [
@@ -249,6 +250,7 @@ class ThermostatHandler(ClusterHandler):
 
         except Exception as e:
             logger.warning(f"[{self.device.ieee}] Failed to read init attributes: {type(e).__name__}: {e}")
+            device_ops.step_missed("Read thermostat limits and setpoint", e)
 
         # Hive 0x4000 is manufacturer-specific and undefined on the stock zigpy
         # Thermostat cluster, so batching it makes read_attributes() raise KeyError
@@ -268,7 +270,7 @@ class ThermostatHandler(ClusterHandler):
                     f"{type(e).__name__}: {e}"
                 )
 
-        return True
+        return bound
 
     async def poll(self):
         # See configure() — 0x0201 reads on AGL001 always time out; the TRV

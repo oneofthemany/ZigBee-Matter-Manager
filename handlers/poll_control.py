@@ -10,6 +10,7 @@ import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
+from modules import device_ops
 from .base import ClusterHandler, register_handler
 
 logger = logging.getLogger("handlers.poll_control")
@@ -152,36 +153,34 @@ class PollControlHandler(ClusterHandler):
 
     async def configure(self):
         """
-        Configure Poll Control so the sleepy end device stays on the network.
-
-        Order matters:
-          1. bind() — registers the coordinator as the recipient of this
-             device's Check-in commands. WITHOUT THIS the device has no
-             check-in destination, never gets a Check-in Response, eventually
-             decides its parent is lost, and silently drops off (the exact
-             failure behind Hive SLT thermostats going dark after a day or two).
-          2. write the long-poll / check-in intervals so the device MAC-polls
-             its parent often enough to never be aged out of the child table,
-             and checks in on a known cadence.
-
-        Both steps run at join time while the device is guaranteed awake.
-        Interval writes are best-effort — a failure here never fails the bind.
+        Bind, so the sleepy end device stays on the network: this registers the
+        coordinator as the recipient of its Check-in commands. Without it the
+        device never gets a Check-in Response, decides its parent is lost, and
+        silently drops off. The intervals follow in configure_last.
         """
         try:
             async with asyncio.timeout(5.0):
-                await self.cluster.bind()
+                bound = await self.cluster.bind()
             logger.info(f"[{self.device.ieee}] ✅ Poll Control cluster bound to coordinator")
-        except asyncio.TimeoutError:
+            device_ops.step_status("Bind Poll Control", next(iter(bound or []), 0))
+        except asyncio.TimeoutError as e:
             logger.warning(f"[{self.device.ieee}] Poll Control bind timed out")
+            device_ops.step_error("Bind Poll Control", e)
             return False
         except Exception as e:
             logger.warning(f"[{self.device.ieee}] Poll Control bind failed: {e}")
+            device_ops.step_error("Bind Poll Control", e)
             return False
+        return True
 
-        # Set the long-poll (MAC keep-alive) and check-in cadence
-        # Sent as Poll Control commands (server-received) while the device is
-        # awake. Quiet best-effort: a sleeping/older device just keeps its
-        # firmware defaults, and the bind above is what actually matters.
+    async def configure_last(self) -> None:
+        """
+        Write the long-poll and check-in intervals, so the device MAC-polls its
+        parent often enough to never be aged out of the child table. Called
+        after every other set-up step: from here on the device is reachable
+        only once per long poll. A refusal is ignored (it keeps its firmware
+        defaults); no answer counts as a missed step.
+        """
         long_poll_qs = self.DESIRED_LONG_POLL_INTERVAL_S * 4
         checkin_qs = self.DESIRED_CHECKIN_INTERVAL_S * 4
 
@@ -197,6 +196,7 @@ class PollControlHandler(ClusterHandler):
                 f"[{self.device.ieee}] set_long_poll_interval skipped: "
                 f"{type(e).__name__}: {e}"
             )
+            device_ops.step_missed("Set long-poll interval", e)
 
         try:
             async with asyncio.timeout(5.0):
@@ -212,8 +212,7 @@ class PollControlHandler(ClusterHandler):
                 f"[{self.device.ieee}] check-in interval write skipped: "
                 f"{type(e).__name__}: {e}"
             )
-
-        return True
+            device_ops.step_missed("Set check-in interval", e)
 
     def get_discovery_configs(self) -> List[Dict]:
         """No HA discovery needed for Poll Control."""

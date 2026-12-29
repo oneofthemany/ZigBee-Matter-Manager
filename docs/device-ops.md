@@ -19,7 +19,9 @@ Recorded today:
 | Where | Step |
 |---|---|
 | `handlers/base.py` `configure` | the bind (`timeout` when the device does not answer); each reporting row, refused with its ZCL status |
-| `handlers/base.py` `poll` | each cluster read |
+| `handlers/base.py` `poll` | each cluster read. An attribute zigpy's cluster does not define is left out: one would fail the whole read before it is sent |
+| `handlers/security.py`, `poll_control.py` | the bind; enrolment, zone type and poll intervals only when missed |
+| `handlers/hvac.py`, `aqara.py` | the thermostat's limits read and the maker's attribute writes, only when missed |
 | `device/handlers.py` | a handler that raised; a handler answering `False` now counts as failed in the configure summary |
 | `device_profiles_apply.apply_reporting` | the entry's bind (a failure is a warning: without it a maker's cluster sends nothing) and each reporting row |
 | `zmm_settings.conclude` | `Set <name>` per device setting: ok when read back as written, or with reason `unconfirmed` when the device refuses the read; failed as `refused`, `mismatch`, `no echo` (Tuya) or `timeout`. A setting queued for a sleeping device is not a step: its log line says it waits |
@@ -51,12 +53,36 @@ value, illuminance, humidity, temperature, battery, all of which it reports
 unasked), it refused 0x0142/0x014D with `INSUFFICIENT_SPACE`. Sent to a fresh
 device on their own, the same two rows were accepted.
 
+## A set-up cut short by sleep
+
+A battery device can fall asleep part-way through set-up. Each step it was not
+there for (a timeout or a delivery failure, never a refusal) is recorded as
+*missed*. If any was missed, after a join or a Reconfigure, `zmm_settings.
+settle_setup` queues the whole set-up to run again the next time the device is
+heard from, so nobody has to press Re-Interview or Reconfigure.
+
+- It retries at most `SETUP_TRIES` (5) times, at least a minute apart. The
+  count and the queue survive a restart. A new join or a person's Reconfigure
+  starts the count afresh.
+- While it waits, and after the last try, the Settings tab says *Set-up
+  unfinished* and lists the missed steps. After the last try it asks for the
+  device to be woken and Reconfigure pressed.
+- A mains device is never queued: no answer from it is a failure.
+- The Poll Control intervals go out last (`configure_last`). They let the
+  device sleep up to 30 s between polls, longer than a step waits for an
+  answer. While a retry is due they are held back; the last retry sends them
+  regardless, since they also keep the device on its parent.
+
+A handler that swallows its own errors must report them with
+`device_ops.step_error` (always a step) or `step_missed` (a step only when the
+device was not there), or its missed work is not retried.
+
 ## Verdict
 
 | Verdict | When |
 |---|---|
 | `ok` | every step confirmed or declined-but-reporting |
-| `partial` | some step failed |
+| `partial` | some step failed; when it was missed in sleep (`result.retry`), the advice says set-up finishes by itself |
 | `failed` | the action raised, or no step was confirmed |
 | `unchecked` | it ran, but nothing in it reported an answer |
 | `waiting` | a sleeping device answered none of it (`result.waiting`); it runs again by itself at the next wake (device-profiles.md §4, "Sleepy devices") |

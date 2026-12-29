@@ -260,7 +260,7 @@ class DeviceLifecycleMixin:
                 # The entry's rows first, so they get the reporting table's slots;
                 # handler configure after, so it still wins a conflict.
                 await apply_entry_reporting(zdev)
-                await zdev.configure()
+                done = await zdev.configure()
 
                 # Before MQTT announce so the capability set reaches discovery, and
                 # before poll() so friendly keys are in the first snapshot. Idempotent.
@@ -271,6 +271,7 @@ class DeviceLifecycleMixin:
 
                 self._emit_sync("join_progress", {"ieee": ieee, "stage": "polling"})
                 await zdev.poll()
+                return done
 
             # Observed like a Maintenance action: "ready" carries what the
             # device actually took (docs/device-ops.md).

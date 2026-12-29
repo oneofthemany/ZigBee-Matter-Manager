@@ -31,8 +31,14 @@ _CONFIRM: Dict[str, Dict[str, Dict[str, Any]]] = {}
 # Entry settings to read at the next wake, {ieee: {setting id}}: values a
 # caller needs that the device has never reported.
 _PENDING_READS: Dict[str, set] = {}
-# A full Reconfigure it did not answer.
+# A full Reconfigure it did not answer, or not all of.
 _RECONFIGURE: set = set()
+# What that set-up still lacks, {ieee: {"tries": automatic retries, "missing": [step]}}.
+# Outlives the queue: after SETUP_TRIES it is what the device window shows.
+_UNFINISHED: Dict[str, Dict[str, Any]] = {}
+SETUP_TRIES = 5
+_RETRYING: set = set()      # an automatic retry is running, so its result counts as a try
+_CONFIGURING: set = set()   # a set-up is running: its own answers must not start another
 # A busy sensor wakes every few seconds: one read attempt per this long.
 _READ_RETRY_SEC = 600.0
 _READ_TRIED: Dict[str, float] = {}
@@ -67,6 +73,8 @@ def _ensure_loaded() -> None:
     for ieee, ids in (saved.get("reads") or {}).items():
         _PENDING_READS.setdefault(ieee, set()).update(ids)
     _RECONFIGURE.update(saved.get("reconfigure") or [])
+    for ieee, left in (saved.get("unfinished") or {}).items():
+        _UNFINISHED.setdefault(ieee, dict(left))
     waiting = sorted(set(_PENDING) | set(_CONFIRM) | set(_PENDING_READS) | _RECONFIGURE)
     if waiting:
         logger.info(f"Settings queue: {len(waiting)} device(s) have work waiting for their next wake")
@@ -103,7 +111,8 @@ def _save() -> None:
     snapshot = {"settings": {k: dict(v) for k, v in _PENDING.items() if v},
                 "confirm": {k: dict(v) for k, v in _CONFIRM.items() if v},
                 "reads": {k: sorted(v) for k, v in _PENDING_READS.items() if v},
-                "reconfigure": sorted(_RECONFIGURE)}
+                "reconfigure": sorted(_RECONFIGURE),
+                "unfinished": {k: dict(v) for k, v in _UNFINISHED.items()}}
     import asyncio
     with _SAVE_LOCK:
         _SAVE_SEQ["issued"] += 1
@@ -202,23 +211,54 @@ def reconfigure_waiting(device) -> bool:
     return str(device.ieee) in _RECONFIGURE
 
 
-def set_reconfigure_waiting(device, waiting: bool) -> None:
-    """A full Reconfigure the sleeping device did not answer runs at its next wake."""
+def _setup_tries(ieee: str) -> int:
+    """Automatic retries used; a set-up a person or a join starts counts afresh."""
+    return int((_UNFINISHED.get(ieee) or {}).get("tries", 0)) if ieee in _RETRYING else 0
+
+
+def setup_retries(device) -> bool:
+    """Whether steps this set-up misses would be sent again at the next wake."""
+    _ensure_loaded()
+    return _sleepy(device) and _setup_tries(str(device.ieee)) < SETUP_TRIES
+
+
+def settle_setup(device, missing: List[str]) -> bool:
+    """Record the steps a full set-up got no answer to. True when it will run
+    again at the device's next wake; past SETUP_TRIES only the record stays."""
     _ensure_loaded()
     ieee = str(device.ieee)
-    if waiting == (ieee in _RECONFIGURE):
-        return
-    if waiting:
+    before = (ieee in _RECONFIGURE, _UNFINISHED.get(ieee))
+    retry = bool(missing) and setup_retries(device)
+    if missing and _sleepy(device):
+        _UNFINISHED[ieee] = {"tries": _setup_tries(ieee), "missing": list(missing)}
+    else:
+        _UNFINISHED.pop(ieee, None)
+    if retry:
         _RECONFIGURE.add(ieee)
-        logger.info(f"[{ieee}] The device did not answer; Reconfigure runs when it next wakes")
+        logger.info(f"[{ieee}] No answer to {len(missing)} set-up step(s); set-up runs again when the device next wakes")
     else:
         _RECONFIGURE.discard(ieee)
-    _save()
+        if ieee in _UNFINISHED:
+            logger.warning(f"[{ieee}] Set-up still unfinished after {SETUP_TRIES} retries: {', '.join(missing)}")
+    if before != (retry, _UNFINISHED.get(ieee)):
+        _save()
+    return retry
+
+
+def setup_left(ieee: str) -> Optional[Dict[str, Any]]:
+    """An unfinished set-up as the device window shows it, or None."""
+    _ensure_loaded()
+    left = _UNFINISHED.get(str(ieee))
+    if not left:
+        return None
+    return {"missing": list(left.get("missing") or []), "tries": int(left.get("tries", 0)),
+            "max_tries": SETUP_TRIES, "retrying": str(ieee) in _RECONFIGURE}
 
 
 def _reconfigure_due(ieee: str) -> bool:
     import time
-    return ieee in _RECONFIGURE and time.time() - _RECONF_TRIED.get(ieee, 0.0) > _RECONF_RETRY_SEC
+    return (ieee in _RECONFIGURE and ieee not in _CONFIGURING
+            and time.time() - _RECONF_TRIED.get(ieee, 0.0) > _RECONF_RETRY_SEC)
 
 
 def on_heard(device) -> None:
@@ -253,7 +293,7 @@ async def _flush(device) -> None:
             await read_settings(device, set(_PENDING_READS[ieee]))
         if _reconfigure_due(ieee):
             _RECONF_TRIED[ieee] = time.time()
-            await _run_reconfigure(device)
+            await _retry_setup(device)
     except Exception as e:
         logger.warning(f"[{ieee}] Sending waiting settings failed: {type(e).__name__}: {e}")
     finally:
@@ -283,13 +323,31 @@ async def _check_confirms(device) -> None:
         if status == "unreadable":
             _publish(device, chk.get("publish") or {})
             logger.info(f"[{ieee}] {name} = {chk.get('shown')} set; the device does not let it be read back")
-        elif _same(read, chk.get("expected")):
+        elif _same(read, chk.get("expected"), chk.get("tolerance") or 0):
             _publish(device, chk.get("publish") or {})
             logger.info(f"[{ieee}] {name} = {chk.get('shown')} confirmed by read-back")
         else:
             _publish(device, {k: read for k in chk.get("keys") or []})
             logger.warning(f"[{ieee}] {name}: wrote {chk.get('shown')}, the device reads back {read}: not set")
     _save()
+
+
+async def _retry_setup(device) -> None:
+    """One counted try at a queued set-up. The count is saved first, so a try
+    that dies half-way still counts and a restart does not start over."""
+    ieee = str(device.ieee)
+    left = _UNFINISHED.setdefault(ieee, {"tries": 0, "missing": []})
+    left["tries"] = tries = int(left.get("tries", 0)) + 1
+    _save()
+    logger.info(f"[{ieee}] Awake: finishing set-up, try {tries} of {SETUP_TRIES}")
+    _RETRYING.add(ieee)
+    try:
+        await _run_reconfigure(device)
+    finally:
+        _RETRYING.discard(ieee)
+        if tries >= SETUP_TRIES and ieee in _RECONFIGURE:
+            _RECONFIGURE.discard(ieee)
+            _save()
 
 
 async def _run_reconfigure(device) -> None:
@@ -467,13 +525,17 @@ def _plain(v: Any) -> Any:
     return v
 
 
-def _same(read: Any, written: Any) -> bool:
+# A valve may keep the room temperature it is sent to fewer decimals (°C).
+ROOM_TEMP_TOLERANCE = 0.1
+
+
+def _same(read: Any, written: Any, tolerance: float = 0) -> bool:
     a, b = _plain(read), _plain(written)
     if isinstance(a, (bytes, bytearray, str)) or isinstance(b, (bytes, bytearray, str)):
         oa, ob = _octets(a), _octets(b)
         return oa == ob if oa is not None and ob is not None else str(a) == str(b)
     try:
-        return float(a) == float(b)
+        return abs(float(a) - float(b)) <= tolerance
     except (TypeError, ValueError):
         return a == b
 
@@ -515,7 +577,7 @@ async def _read_back(cluster, attr_id: int, mfr: Optional[int]) -> Tuple[str, An
 
 
 async def write_checked(device, cluster, attr_id: int, value: Any, *, mfr: Optional[int] = None,
-                        type_id: Optional[int] = None) -> Tuple[str, Any]:
+                        type_id: Optional[int] = None, tolerance: float = 0) -> Tuple[str, Any]:
     """Write one attribute and read it back: (outcome, value read) with outcome
     accepted | unconfirmed | mismatch | confirm_later | refused | undelivered.
     With `type_id` the write is raw (no schema lookup); else zigpy types it."""
@@ -541,7 +603,7 @@ async def write_checked(device, cluster, attr_id: int, value: Any, *, mfr: Optio
         return "confirm_later", None
     if status == "unreadable":
         return "unconfirmed", None
-    return ("accepted" if _same(read, value) else "mismatch"), read
+    return ("accepted" if _same(read, value, tolerance) else "mismatch"), read
 
 
 def conclude(device, name: str, outcome: str, shown: Any, read: Any, check: Dict[str, Any]) -> str:
@@ -625,6 +687,7 @@ async def apply_checked(device, updates: Dict[str, Any]) -> Dict[str, str]:
             continue
         cid, aid = int(st["cluster"], 16), int(st["attr"], 16)
         key = _raw_state_key(device, cid, aid)
+        tolerance = ROOM_TEMP_TOLERANCE * (st.get("scale") or 1) if st["id"] == "external_temp" else 0
         try:
             shown = updates[name]
             if st["type"] == ZONES:
@@ -642,7 +705,8 @@ async def apply_checked(device, updates: Dict[str, Any]) -> Dict[str, str]:
                     raise ValueError(f"{value} does not fit {st['type']} (check the setting's scale and kind)")
                 type_id, wire = SETTING_TYPES[st["type"]], value
             mfr = int(st["mfr"], 16) if st.get("mfr") else None
-            outcome, read = await write_checked(device, cluster, aid, wire, mfr=mfr, type_id=type_id)
+            outcome, read = await write_checked(device, cluster, aid, wire, mfr=mfr, type_id=type_id,
+                                                tolerance=tolerance)
         except Exception as e:
             logger.warning(f"[{device.ieee}] ZMM setting {name} write failed: {type(e).__name__}: {e}")
             outcome, read, value, mfr = ("undelivered" if _undelivered(e) else "refused"), None, None, None
@@ -650,7 +714,7 @@ async def apply_checked(device, updates: Dict[str, Any]) -> Dict[str, str]:
         # stale one would put the old value back on the next report.
         publish = {**({key: value} if key else {}), name: _from_raw(st, value)} if value is not None else {}
         check = {"ep": ep, "cluster": cid, "attr": aid, "mfr": mfr, "expected": _jsonable(value),
-                 "publish": publish, "keys": []}
+                 "publish": publish, "keys": [], "tolerance": tolerance}
         results[name] = conclude(device, name, outcome, updates[name], read, check)
     return results
 

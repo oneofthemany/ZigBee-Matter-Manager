@@ -432,7 +432,7 @@ async def apply_reporting(device, profile: Dict[str, Any]) -> Dict[str, Any]:
                 except Exception as e:
                     # Without the bind a maker's cluster sends no reports at all.
                     logger.warning(f"[{device.ieee}] Bind 0x{cid:04X} failed: {device_ops.reason_of(e)}")
-                    device_ops.step(f"Bind 0x{cid:04X}", False, device_ops.reason_of(e))
+                    device_ops.step_error(f"Bind 0x{cid:04X}", e)
             from zigpy.zcl.helpers import ReportingConfig
             async with asyncio.timeout(8.0):
                 rsp = await cluster.configure_reporting_multiple({attr_def: ReportingConfig(
@@ -449,14 +449,16 @@ async def apply_reporting(device, profile: Dict[str, Any]) -> Dict[str, Any]:
         except asyncio.TimeoutError:
             results.append({**r, "ok": False, "error": "timeout", "reason": "timeout"})
         except Exception as e:
-            results.append({**r, "ok": False, "error": f"{type(e).__name__}: {e}"})
+            results.append({**r, "ok": False, "error": f"{type(e).__name__}: {e}",
+                            "missed": device_ops.unanswered(e)})
 
     logger.info(f"[{device.ieee}] Reporting applied: {ok}/{len(rows)} OK")
     # A save applies this in the background: the log is the only place a reason shows.
     for res in results:
         device_ops.step(f"Reporting {res.get('cluster')}/{res.get('attr')}", bool(res.get("ok")),
                         res.get("reason") or res.get("error"),
-                        cluster=_to_int(res.get("cluster")), attr=_to_int(res.get("attr")))
+                        cluster=_to_int(res.get("cluster")), attr=_to_int(res.get("attr")),
+                        missed=bool(res.get("missed")))
         if not res.get("ok"):
             logger.warning(f"[{device.ieee}] Reporting {res.get('cluster')}/{res.get('attr')} "
                            f"not set: {res.get('error') or 'no reason given'}")

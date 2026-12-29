@@ -132,8 +132,9 @@ class DeviceHandlerManagerMixin:
         by verdict, {"failed", "queued", "unconfirmed": [...], "applied": {name:
         value}} (zmm_settings, "Accepted"): queued ones wait for a sleeping
         device to wake. Only with no config is every handler configured, and
-        the stats come back with "waiting" when a sleeping device answered none
-        of it, so it runs again at the next wake. A QoS-only save sends nothing."""
+        the stats come back with "retry" when a sleeping device missed some of
+        it, so it all runs again at the next wake, and "waiting" too when it
+        answered none. A QoS-only save sends nothing."""
         logger.info(f"[{self.ieee}] Configuring device...")
         from modules import zmm_settings
         if config is not None:
@@ -167,8 +168,25 @@ class DeviceHandlerManagerMixin:
                     "applied": {n: updates[n] for n, x in verdicts.items()
                                 if x in zmm_settings.TAKEN and n in updates}}
 
+        with device_ops.observed(self.ieee, "configure") as op:
+            zmm_settings._CONFIGURING.add(str(self.ieee))
+            try:
+                stats = await DeviceHandlerManagerMixin._configure_handlers(self, op)
+            finally:
+                zmm_settings._CONFIGURING.discard(str(self.ieee))
+        retry = zmm_settings.settle_setup(self, op.missed)
+        tracker = getattr(getattr(self, 'service', None), 'interview_status', None)
+        if tracker is not None:
+            tracker.emit_for(str(self.ieee))
+        answered = stats['configured'] > 0 or any(s["ok"] for s in op.steps)
+        return {**stats, "retry": retry, "waiting": retry and not answered}
+
+    async def _configure_handlers(self, op) -> Dict[str, int]:
+        """Every handler's configure, in turn, its answers recorded on `op`."""
+        from modules import zmm_settings
         stats = {'configured': 0, 'skipped_not_configurable': 0, 'skipped_controller': 0, 'failed': 0,
-                 'skipped_entry': 0, 'undelivered': 0}
+                 'skipped_entry': 0}
+        last = []
         # A small reporting table fills with whatever comes first; an entry that
         # lists the device's whole setup gets every slot (device-profiles.md §4).
         try:
@@ -210,21 +228,25 @@ class DeviceHandlerManagerMixin:
                     stats['failed'] += 1
                 else:
                     stats['configured'] += 1
+                    if hasattr(h, 'configure_last'):
+                        last.append(h)
             except Exception as e:
                 stats['failed'] += 1
-                stats['undelivered'] += int(zmm_settings._undelivered(e))
                 logger.warning(f"[{self.ieee}] Config failed EP{ep_id}:0x{cluster_id:04x}: {e}")
-                device_ops.step(f"Configure EP{ep_id} 0x{cluster_id:04X}", False, device_ops.reason_of(e))
+                device_ops.step_error(f"Configure EP{ep_id} 0x{cluster_id:04X}", e)
+
+        # These lengthen the device's sleep, so they wait while a retry still
+        # needs it easy to reach; the last retry sends them regardless.
+        if not (op.missed and zmm_settings.setup_retries(self)):
+            for h in last:
+                await h.configure_last()
 
         logger.info(f"[{self.ieee}] Config: {stats['configured']} configured, "
                     f"{stats['skipped_controller']} skipped (controller EP), "
                     f"{stats['skipped_not_configurable']} skipped (not reportable), "
                     f"{stats['skipped_entry']} left to the entry, "
                     f"{stats['failed']} failed")
-        # Asleep, not refusing: nothing it was sent reached it.
-        waiting = zmm_settings._sleepy(self) and stats['configured'] == 0 and stats['undelivered'] > 0
-        zmm_settings.set_reconfigure_waiting(self, waiting)
-        return {**stats, "waiting": waiting}
+        return stats
 
     async def interview(self):
         logger.info(f"[{self.ieee}] Re-interviewing...")

@@ -1327,7 +1327,7 @@ class ZigbeeService(
                         self._save_json("./data/device_settings.json", self.device_settings)
                 # A setting the device did not take is not saved: say which.
                 return {"success": True, "failed": failed, "queued": queued, "unconfirmed": unconfirmed,
-                        "applied": outcome.get("applied") or {},
+                        "applied": outcome.get("applied") or {}, "retry": bool(outcome.get("retry")),
                         "waiting": bool(outcome.get("waiting")) or bool(
                             config and queued and not failed and not outcome.get("applied"))}
             except NcpFailure as e:
