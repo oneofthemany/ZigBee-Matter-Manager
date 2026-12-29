@@ -452,6 +452,7 @@ Failure modes to watch:
 |---|---|
 | Speaker never leaves "launching…" | App ID wrong, serial not dev-registered (allow ~15 min + reboot), or :8010 unreachable from the speaker |
 | Steady echo that trim fixes, but value changes per session | Clock sync unstable — check `rtt_ms`/offset jitter in stats (Wi-Fi congestion) |
+| One speaker drifting in and out, with `Sync stream slew` in the log about once a minute in alternating directions | Its position reports are noisy (WiiM). The hub averages more readings for such a speaker by itself, from about a minute after it joins (open-zone.md §7.1); slews that go on after that are a fault worth reporting |
 | Rising `underruns` in a receiver's stats | Network stall or a starved engine loop; each one restarts that device a lead later and the ladder pulls it back |
 | One speaker consistently late by a fixed amount, and the stats say it is aligned | Output-pipeline latency, which the reported-position sensor cannot see (§6.1). Screened devices are typically worst. Fix with trim — by mic if you have one in the room, otherwise by ear. It is stored per device and re-applied every session |
 | Session opens with a few seconds of silence | Delay line primed short — check the "primed only Xs" warning and `source.underruns`; raise `source_delay_s` or `ring_capacity_s` |
