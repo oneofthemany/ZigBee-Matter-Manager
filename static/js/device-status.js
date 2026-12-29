@@ -287,7 +287,7 @@
 
         var label, cls, icon;
         if (isOpen) { label = 'OPEN'; cls = 'zbm-cover-open'; icon = 'fa-window-maximize'; }
-        else if (isClosed) { label = 'CLOSED'; cls = 'zbm-cover-closed'; icon = 'fa-window-minimize'; }
+        else if (isClosed) { label = 'CLOSED'; cls = 'zbm-cover-closed'; icon = 'fa-align-justify'; }
         else { label = (position !== null ? position + '%' : 'PARTIAL'); cls = 'zbm-cover-partial'; icon = 'fa-arrows-alt-v'; }
 
         var posSuffix = (!isOpen && !isClosed && position !== null) ? '' :

@@ -438,7 +438,7 @@ function renderControls(device) {
         <div class="col-12">
             <div class="card">
                 <div class="card-header bg-light d-flex justify-content-between align-items-center">
-                    <strong><i class="fas fa-blinds"></i> Window Covering</strong>
+                    <strong><i class="fas fa-align-justify"></i> Window Covering</strong>
                     ${coverClosed !== undefined ? (coverClosed ? '<span class="badge bg-secondary">Closed</span>' : '<span class="badge bg-success">Open</span>') : ''}
                 </div>
                 <div class="card-body">
