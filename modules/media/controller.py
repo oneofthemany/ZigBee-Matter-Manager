@@ -521,6 +521,12 @@ class MediaController:
             # The provider walks its own queue; _attach_queue already followed
             # its cursor, and advancing here would fight it.
             if self._self_advancing(player_id):
+                cur = q.current()
+                if (q.auto_extend and q.remaining() <= 3 and state.state in _ACTIVE
+                        # It may be playing something started elsewhere.
+                        and cur and cur.item.source_id == state.now_playing_id
+                        and player_id not in self._extending):
+                    await self._extend_queue(player_id, q)
                 continue
             # A new track is running → clear the advance latch.
             if state.state in _ACTIVE:
@@ -556,8 +562,14 @@ class MediaController:
             have = q.source_ids()
             fresh = [it for it in (more or []) if it.source_id and it.source_id not in have]
             if fresh:
+                if self._self_advancing(player_id):     # first, so a refusal leaves both alike
+                    await self._dispatch(player_id, "queue_append", fresh,
+                                         [qi.item.source_id for qi in q.items])
                 q.add(fresh)
                 logger.info(f"Radio extended {player_id} +{len(fresh)} tracks")
+        except LookupError as e:
+            q.auto_extend = False          # its radio is over; don't keep asking
+            logger.info(f"Radio ended for {player_id}: {e}")
         except Exception as e:
             logger.warning(f"Radio extend failed for {player_id}: {e}")
         finally:

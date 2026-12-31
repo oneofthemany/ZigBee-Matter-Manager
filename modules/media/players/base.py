@@ -109,6 +109,12 @@ class PlayerProvider(ABC):
         "artwork_url"}), for providers that label the queue once."""
         raise NotImplementedError(f"{self.provider} does not support play_queue")
 
+    async def queue_append(self, player_id: str, items: List["MediaItem"],
+                           after: List[str]) -> None:
+        """Add to the end of the queue being played. ``after`` is the source
+        ids it should hold now; LookupError when it holds anything else."""
+        raise NotImplementedError(f"{self.provider} does not support queue_append")
+
     async def skip_to(self, player_id: str, index: int) -> None:
         """Move the provider's own queue cursor to ``index``."""
         raise NotImplementedError(f"{self.provider} does not support skip_to")

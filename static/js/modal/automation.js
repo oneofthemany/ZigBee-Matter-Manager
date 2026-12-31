@@ -1152,8 +1152,8 @@ function _mediaStepBody(step, sid) {
         <div id="media-sub-${sid}">${_mediaSubHtml(step, sid)}</div>${zone?_zoneNote(step.player_id, sid):''}${hint}`;
 }
 
-/** Play Zone is offered only for a zone; a zone has no infinite-radio queue,
- *  so Tidal's Radio∞ mode is quietly absent from its sub-form instead. */
+/** Play Zone is offered only for a zone; Tidal's Radio∞ mode is left out of a
+ *  zone's sub-form, as the Media page is where a zone's radio is started. */
 function _mediaActionsFor(pid) {
     // A lock belongs to one speaker; a zone is not something to lock out of itself.
     // Device controls exist only where the speaker has a panel (WiiM today).
@@ -1258,8 +1258,7 @@ function _mediaSubHtml(step, sid) {
     const search = kind === 'track'
         ? `<input type="text" class="form-control s-msearch" data-sid="${sid}" placeholder="Search tracks…" onkeydown="if(event.key==='Enter'){event.preventDefault();window._aMediaSearch(${sid},'tidal');}"><button class="btn btn-outline-secondary" type="button" onclick="window._aMediaSearch(${sid},'tidal')"><i class="fas fa-search"></i></button>`
         : '';
-    // Radio∞ tops the queue up as it drains, which is a property of the
-    // controller's queue — a zone walks a fixed list, so it isn't offered one.
+    // Radio∞ on a zone is started from the Media page only.
     const modeSel = zone ? ''
         : `<select class="form-select form-select-sm s-mmode" data-sid="${sid}" style="max-width:88px"><option value="play" ${step.tidal_mode!=='radio'?'selected':''}>Play</option><option value="radio" ${step.tidal_mode==='radio'?'selected':''}>Radio∞</option></select>`;
     return `<div class="input-group input-group-sm">${kindSel}${search}
@@ -1366,7 +1365,7 @@ window._aMPlayer = (sid, sel) => {
     if (!zone && s.media_action === 'play_zone') s.media_action = 'play_tidal';
     if (zone && s.media_action === 'zone_lock') s.media_action = 'play_zone';
     if (s.media_action === 'device' && !hasDevicePanel(s.player_id)) s.media_action = zone ? 'play_zone' : 'play_tidal';
-    if (zone) s.tidal_mode = 'play';       // no Radio∞ on a shared timeline
+    if (zone) s.tidal_mode = 'play';       // Radio∞ on a zone is for the Media page
     const body = document.getElementById(`step-body-${sid}`);
     if (body) body.innerHTML = _mediaStepBody(s, sid);
     if (s.media_action==='play_tidal' && (s.tidal_kind||'playlist')!=='track')

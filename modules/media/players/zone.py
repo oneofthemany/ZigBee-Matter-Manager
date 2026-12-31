@@ -211,6 +211,13 @@ class ZonePlayerProvider(PlayerProvider):
         if self._sync.active_group == gid:
             await self._sync.stop_session()
 
+    async def queue_append(self, player_id: str, items: List[MediaItem],
+                           after: List[str]) -> None:
+        gid = self._require(player_id)
+        res = await self._sync.extend_queue(gid, [_row(i) for i in items], after)
+        if not res.get("success"):
+            raise (LookupError if res.get("other") else RuntimeError)(res["error"])
+
     async def skip_to(self, player_id: str, index: int) -> None:
         gid = self._require(player_id)
         if self._sync.active_group != gid:

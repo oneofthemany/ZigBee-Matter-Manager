@@ -404,9 +404,10 @@ editor lists zones under an *OpenZone* group in the player picker.
 | `control` | `stop`, `pause`, `resume`, `next`, `prev` — a zone is an ordinary player (below) |
 | `volume`, `volume_adjust`, `volume_fade` | Fanned out to every member — volume is a property of each speaker, not of the timeline |
 
-Tidal's `Radio∞` mode is not offered for a zone: auto-extension belongs to the
-controller's queue, and a zone walks a fixed list. Asking for it returns an
-error rather than quietly playing the finite seed list.
+Tidal's `Radio∞` plays on a zone from the Media page: with three or fewer tracks
+left, the controller adds similar ones to its own queue and to the zone's
+(`OpenZone.extend_queue`). They are refused if the zone has stopped or is playing
+something else. The rule editor doesn't offer radio for a zone.
 
 ### A zone is a player
 

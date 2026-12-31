@@ -423,12 +423,6 @@ class MediaService:
         ``mode='radio'`` makes track/artist play an infinite auto-extending queue.
         Shared by the API route and the automation engine."""
         radio = mode == "radio"
-        if radio and self.zone_id(player_id):
-            # A zone plays one server-built timeline, which the controller does
-            # not top up — saying so beats quietly playing a finite 50 tracks.
-            return {"success": False,
-                    "error": "Radio∞ isn't available on a zone — play the "
-                             "artist, album or a mix instead"}
         try:
             items = await self.tidal_items(kind, tidal_id, mode, username)
         except ValueError as e:

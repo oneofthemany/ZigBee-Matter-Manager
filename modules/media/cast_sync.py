@@ -827,6 +827,22 @@ class OpenZone:
                 "duration_ms": duration_ms, "position_ms": position_ms,
                 "index": i if q else 0, "count": len(q)}
 
+    async def extend_queue(self, group_id: str, rows: List[dict],
+                           after: List[str]) -> dict:
+        """Add rows to the end of the queue being played. ``after`` is the
+        source ids the caller thinks it holds: rows meant for another queue
+        are refused."""
+        if not self.running or self._active_group != group_id:
+            return {"success": False, "error": "That zone is not playing"}
+        if [r.get("source_id") or "" for r in self._queue] != list(after):
+            return {"success": False, "other": True,
+                    "error": "That zone is playing something else"}
+        self._queue.extend(dict(r) for r in rows)
+        # What a resume, after a stop or a restart, starts from.
+        self._session_media = {**(self._session_media or {}),
+                               "items": [dict(r) for r in self._queue]}
+        return {"success": True, "count": len(self._queue)}
+
     async def skip_to(self, index: int) -> dict:
         """Move the zone's queue to ``index`` and re-cut the timeline there.
         The target is spliced in just ahead of the furthest reader once its
