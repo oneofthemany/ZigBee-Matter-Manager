@@ -53,7 +53,7 @@ const CSS = `
 let page = null;                        // { el, ieee, s, at, mode, taps, held, said, timer, frame, back }
 
 const on = v => `aria-pressed="${!!v}"`;
-const pace = f => (f == null ? 'As the pace' : f < 0.02 ? 'Glide' : f < 1 / 3 ? 'Every 4' : f < 2 / 3 ? 'Every 2' : 'Every beat');
+const pace = f => (f == null ? 'As the pace' : f < 0.02 ? 'Flow' : f < 1 / 3 ? 'Every 4' : f < 2 / 3 ? 'Every 2' : 'Every beat');
 const mod4 = n => ((n % 4) + 4) % 4;
 
 /** The names of what waits, or null. */

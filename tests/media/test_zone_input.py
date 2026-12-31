@@ -340,6 +340,17 @@ def _idle_taken(c: Checker, tmp: str) -> None:
         c.check("an idle TV at zone start: joins straight away",
                 len(order) == 2 and len(loaded) == 2, (order, loaded))
 
+        async def ignored(ip, command, timeout=0):
+            order.append(command)
+            return True
+        d._send = ignored
+        silent(linkplay.IDLE_AFTER_S + 1)
+        for _ in range(3):
+            await z._launch_stream("cast:a", "a", gate="input")
+        c.check("a box that ignores the switch is not asked again at once",
+                len(order) == 3 and len(loaded) == 3, (order, loaded))
+        del order[2:], loaded[2:]
+
         silent(linkplay.IDLE_AFTER_S + 1)
         await z.set_policy("cast:a", mode="sticky")
         await z._launch_stream("cast:a", "a", gate="input")

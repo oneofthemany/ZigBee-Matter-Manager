@@ -379,8 +379,8 @@ See **[docs/speaker_sync.md](docs/speaker_sync.md)** and **[docs/open-zone.md](d
 
 A **Philips Hue Play gradient strip** joined to ZMM can follow whatever an OpenZone zone is playing — no Hue bridge, no sync box, no cloud.
 
-- **Disco** — rays of alternating colours that change place on the beat, with near-darkness between them. Swaps, bursts from the middle, chases and sweeps, in the order you choose, changing every 1 to 32 beats or never
-- **As lively as the track** — slow or quiet music glides from colour to colour, fast and full music flashes on every beat, and a drop lands on its bar. Or set the pace by hand
+- **Disco** — rays of alternating colours that change place on the beat, with near-darkness between them. Swaps, bursts, chases, sweeps, comets, collisions, ripples, fireworks and a loudness meter, in the order you choose, changing every 1 to 32 beats or never
+- **As lively as the track** — slow or quiet music sends waves of light round the strip, fast and full music flashes on every beat, and a drop bursts from the middle on its bar. Or set the pace by hand
 - **Your own colours and shows** — build palettes with a colour picker, save the whole look under a name and bring it back in one press
 - **DJ mode** — a full-screen desk for phone or tablet. Cue a pattern, palette or show, watch it count down and drop on the first beat of the next bar; build-ups, blackout, tap tempo and a flash fader are under your fingers, and a live picture shows what the strip is doing. Or leave it on Autopilot and step in when you like
 - **Pulse** — the whole strip breathes with the bass, and its colours travel faster as the music fills out

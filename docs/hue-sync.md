@@ -186,7 +186,7 @@ strip was off, the music switches it on.
 
 - **Look** is Disco or Pulse.
   - **Disco**: rays in neighbouring colours that change place on the beat, nearly dark between them,
-    or colours that glide. How is up to its [show](#light-shows).
+    or waves of light that flow. How is up to its [show](#light-shows).
   - **Pulse**: the whole strip brightens with the bass, and the colours travel round it faster when
     the music is fuller: once a minute at the calmest, once in 7 seconds at the most.
 - **BPM** is what ZMM found for the track being heard. **Half** and **Double** correct it until the
@@ -216,19 +216,29 @@ strip follows; everything else happens outside it ([open-zone.md A.1](open-zone.
 
 With Disco, the Music tab also sets the show:
 
-- **Flashes**: **Glide** never flashes; the colours melt along the strip, once round in 32 beats.
+- **Flashes**: **Flow** never flashes: waves of light go round the strip every 8 beats, a little
+  brighter on the beat and with the bass, and the colours follow every 16. Saved shows hold it under
+  its older name, `glide`.
   Otherwise the rays change place every 4 beats, every 2 or every beat; above 180 BPM never more than
-  every second beat. **Auto** goes by the music, from the start of a bar: it glides below 90 BPM or
+  every second beat. **Auto** goes by the music, from the start of a bar: it flows below 90 BPM or
   while the music is under half of its loudest in the last 90 seconds, flashes every 2 beats up to
-  120, and every beat above that once the music is at three quarters. It glides until the tempo is
+  120, and every beat above that once the music is at three quarters. It flows until the tempo is
   sure, about 12 beats into a track.
+- **Drops**: with Auto, and in Autopilot, when full music thins out the light closes in on the middle
+  and dims over 8 beats, then bursts across the strip at the start of the bar the music comes back
+  on. With no drop within 32 beats it opens out again. A break without drums for over 10 seconds
+  loses the beat, and then there is no burst.
 - **Beats before the pattern changes**: 1, 2, 4, 8, 16, 32 or never.
-- **Patterns**: swap, burst (from the middle), chase and sweep. Untick those you don't want; the
+- **Patterns**: swap, burst (from the middle), chase and sweep; comet, a bright head with a tail that
+  is at an end of the strip on each flash; collide, two comets that meet and burst in the middle;
+  ripple, rings from a new place each time; fireworks, small ones and a big one at the start of each
+  bar; and meter, which fills with the loudness and leaves a peak that falls slowly. A show saved
+  before a pattern existed doesn't use it until you tick it. Untick those you don't want; the
   arrows set their order, and **Shuffle** mixes them.
 - **Shows**: **Save this as a show** keeps flashes, beats, patterns and colours under a name, and one
   press brings them back. A show doesn't hold the zone or the timing.
 
-Without a beat, Auto glides, and flashes set by hand become a pulse with the bass. Without the
+Without a beat, Auto flows, and flashes set by hand become a pulse with the bass. Without the
 `zmm_eq` wheel the strip always pulses.
 
 ### Your own colours
@@ -255,7 +265,7 @@ answered.
 - **Pads** for every pattern, colour set and show. A pressed one is outlined, waits, and starts on
   the first beat of the next bar, or at once with **Start now**. Press it again, or **Cancel**, to
   take it back. With no beat known it starts at once. A cued change flashes for its first bar, even
-  while the strip glides, so you can see it start. **Next pattern** cues the one after.
+  while the strip flows, so you can see it start. **Next pattern** cues the one after.
 - **1 2 3 4** count the bar. ZMM works out where it starts from the kick, the snare and the bass.
   When it is wrong, press **This is 1** on the first beat; it holds for that track.
 - **Tap tempo**: four taps or more. Each one fills a dot, shows the tempo so far and blinks the strip
@@ -264,7 +274,7 @@ answered.
   are refused.
 - **Build-up**: from the next bar, four bars that flash faster and climb from 35% to full
   brightness.
-- **Blackout**, **Flashes** and **Brightness** act at once. The Flashes fader goes from gliding to a
+- **Blackout**, **Flashes** and **Brightness** act at once. The Flashes fader goes from Flow to a
   flash every beat; the button beside it hands flashes back to the pace.
 
 If the page is closed or loses the hub for 15 seconds, a blackout or build-up ends.

@@ -373,6 +373,8 @@ class LinkPlayDirectory:
             return None
         if not got.get("input"):
             return ""
+        # Taken once per silence: a box that stays put is not asked again at once.
+        self._idle.pop(ip, None)
         if not await self._send(
                 ip, f"setPlayerCmd:switchmode:{NETWORK_INPUT[0]}"):
             return None

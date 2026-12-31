@@ -72,6 +72,7 @@ class Effect:
         self._t = 0.0
         self._rose = -math.inf
         self.silent = True
+        self.loud = 0.0                                 # now, against the loudest of late
         self.level, self.at = FLOOR, 0.0
 
     def step(self, sound: Optional[np.ndarray], dt: float) -> None:
@@ -80,12 +81,13 @@ class Effect:
         loud = float(np.sqrt(np.mean(sound * sound))) if sound is not None else 0.0
         self.silent = loud < SILENT
         if self.silent:
-            self._energy = self._average = 0.0
+            self._energy = self._average = self.loud = 0.0
             return self._towards(FLOOR, dt)
         bass = float(np.sqrt(np.sum(np.abs(np.fft.rfft(sound * self._win)[self._bass]) ** 2))) * 4 / WINDOW
         keep = math.exp(-dt / TOP_FALL_S)
         self._top_bass, self._top_all = max(bass, self._top_bass * keep), max(loud, self._top_all * keep)
         beat, energy = bass / self._top_bass, loud / self._top_all
+        self.loud = energy
         hit = min(1.0, max(0.0, beat - self._average) / max(0.2, 1 - self._average))
         self._average += (beat - self._average) * min(1.0, dt / BEAT_AVERAGE_S)
         self._energy += (energy - self._energy) * min(1.0, dt / BEAT_AVERAGE_S)
@@ -434,7 +436,7 @@ class Follower:
         gentle = desk.flash < 0.02 if desk.flash is not None else desk.pace == "glide" or desk.pace == "auto" and EqChain is not None
         if self.effect.silent or moment is None and not gentle:
             return [(level * desk.gain(), x, y) for level, x, y in self.effect.colours(desk.preset, zones, self.brightness)]
-        return desk.colours(zones, self.brightness, self.effect.energy, dt)
+        return desk.colours(zones, self.brightness, self.effect.energy, dt, self.effect.level, self.effect.loud)
 
     def _typical_ms(self) -> float:
         return sorted(self.times)[len(self.times) // 2] if self.times else 35.0

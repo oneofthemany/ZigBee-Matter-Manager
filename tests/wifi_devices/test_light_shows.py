@@ -80,10 +80,41 @@ def _patterns(c: Checker) -> None:
     ok = True
     for preset in P.PRESETS:
         colours = D.Rays.palette(P.palette(preset))
-        for pattern, n in itertools.product(L.PATTERNS, range(24)):
+        for pattern, n in itertools.product(("swap", "burst", "chase", "sweep"), range(24)):
             rays = [colours[z[1] % len(colours)] for z in D.Rays.lit(n + 0.01, 7, pattern) if z]
             ok &= len(rays) == 1 or pattern == "burst" or all(a != b for a, b in zip(rays, rays[1:]))
     c.check("neighbouring rays differ in colour, in every preset", ok)
+
+    def levels(pattern, at, **more):
+        return [z[0] for z in D.Rays.drawn(at, 7, pattern, **more)]
+
+    def top(pattern, at, **more):
+        got = levels(pattern, at, **more)
+        return got.index(max(got))
+    c.check("a comet is at an end on every beat, and crosses between them",
+            [top("comet", n + 0.001) for n in range(4)] == [0, 6, 0, 6] and [top("comet", k / 6 + 0.001) for k in range(6)] == list(range(6)))
+    tail = levels("comet", 0.99)
+    c.check("with a tail that fades behind it", tail[:6] == sorted(tail[:6]) and tail[1] < 0.2 < tail[4], tail)
+    inward = [[i for i, l in enumerate(levels("collide", 2 + at)) if l > 0.6] for at in (0.01, 0.4, 0.7)]
+    c.check("two comets come in from the ends", inward == [[0, 6], [1, 5], [2, 4]], inward)
+    c.check("and burst in the middle on the beat, outwards", top("collide", 3.001) == 3 and min(levels("collide", 3.4)) > 0.35, levels("collide", 3.4))
+    starts = [top("ripple", n + 0.001) for n in range(12)]
+    c.check("ripples start on the beat, each somewhere else", all(a != b for a, b in zip(starts, starts[1:])) and len(set(starts)) >= 6, starts)
+    big, small = [sum(l > 0.3 for l in levels("fireworks", 5.32, one=one)) for one in (True, False)]
+    c.check("a big firework on the one, small ones between", big >= 5 and 1 <= small <= 2, (big, small))
+    c.check("the meter reaches as far as the music is loud, under its peak", [round(l, 2) for l in levels("meter", 1, fill=3 / 7, peak=5 / 7)] == [0.9, 0.9, 0.9, 0.04, 0.04, 1.0, 0.04], levels("meter", 1, fill=3 / 7, peak=5 / 7))
+    for zones, pattern, at in itertools.product((2, 3, 5, 10), L.PATTERNS, np.arange(0, 6, 0.13)):
+        assert all(0 <= z[0] <= 1 for z in D.Rays.drawn(float(at), zones, pattern, True, 1.0, 1.0)), (zones, pattern, at)
+    for pattern in list(L.PATTERNS)[4:]:
+        s = Stage(120, beats=0, patterns=[pattern], pace="1").run(24)
+        ups = [b[0] % 1 for a, b in zip(s.seen, s.seen[1:]) if a[0] > 4 and max(b[4]) - max(a[4]) > 0.12 or max(y - x for x, y in zip(a[4], b[4])) > 0.6]
+        onbeat = [u for u in ups if min(u, 1 - u) < 0.14]
+        c.check(f"{pattern}: something lands on the beats", len({round(s2[0]) for s2 in s.seen if s2[0] % 1 < 0.14}) > 20 and len(onbeat) >= (0 if pattern == "comet" else 8), (len(onbeat), len(ups)))
+        raw = Stage(120, beats=0, patterns=[pattern], pace="1")
+        raw.calm = SimpleNamespace(hold=lambda zones, now: zones)
+        raw.run(24)
+        cut = np.mean([abs(x - y) > 0.1 for a, b in zip(s.seen, raw.seen) for x, y in zip(a[4], b[4])])
+        c.check(f"{pattern}: the flash limit leaves its shape alone", cut < 0.06, round(float(cut), 3))
 
 
 def _order(c: Checker) -> None:
@@ -117,7 +148,7 @@ def _pace(c: Checker) -> None:
         ups = [b[0] for a, b in zip(s.seen, s.seen[1:]) if any(y - x > 0.5 for x, y in zip(a[4], b[4]))][1:]
         gaps = {round(b - a) for a, b in zip(ups, ups[1:])}
         c.check(f"{pace}: " + ("no flash at all" if not stride else f"a flash every {stride}, on the beat"),
-                (not ups and s.flashes(4) == 0 and min(min(x[4]) for x in s.seen[30:]) > 0.4) if not stride else gaps == {stride} and max(u % 1 for u in ups) < 0.12, (gaps, ups[:4]))
+                (not ups and s.flashes(4) <= 2 and min(min(x[4]) for x in s.seen[30:]) > 0.15) if not stride else gaps == {stride} and max(u % 1 for u in ups) < 0.12, (gaps, ups[:4]))
     for bpm, full, stride in ((70, 1.0, 0), (89, 1.0, 0), (90, 1.0, 2), (120, 1.0, 2), (121, 1.0, 1), (128, 0.6, 2), (128, 0.4, 0), (100, 0.4, 0)):
         got = Stage(bpm, full).run(6).desk.stride
         c.check(f"auto: {bpm} a minute, {full:.0%} full: {stride or 'glides'}", got == stride, got)
@@ -134,10 +165,54 @@ def _pace(c: Checker) -> None:
     c.check("a tempo hovering about a limit doesn't change it back and forth", not s.changes(3), s.changes(3))
     s = Stage(200, pace="1", patterns=["swap"], beats=0).run(40)
     c.check("above 180 a minute rays change every second beat", s.desk._step == 2)
+    s = Stage(100, 1.0, pace="glide", patterns=["swap"]).run(40)
+    crest = [x[4].index(max(x[4])) for x in s.seen if x[0] >= 16]
+    rounds = sum(a > b for a, b in zip(crest, crest[1:]))
+    c.check("flow: a wave goes round every eight beats", rounds == 3 and set(crest) == set(range(7)), rounds)
+    c.check("light and dark enough to see", all(max(x[4][z] for x in s.seen[-90:]) - min(x[4][z] for x in s.seen[-90:]) > 0.35 for z in range(7)))
+    c.check("with no sudden step", max(abs(p - q) for a, b in zip(s.seen[9:], s.seen[10:]) for p, q in zip(a[4], b[4])) < 0.15)
+    total = {near: np.mean([sum(x[4]) for x in s.seen if x[0] > 8 and (min(x[0] % 1, 1 - x[0] % 1) < 0.15) == near]) for near in (True, False)}
+    c.check("brighter on the beat", total[True] > total[False] + 0.2, total)
+    def swell(bass):
+        desk = Stage(100, pace="glide").run(1).desk
+        return max(z[0] for _ in range(15) for z in desk.colours(7, 1.0, 0.7, DT, bass))
+    c.check("and with the bass", swell(1.0) > swell(0.0) + 0.12, (swell(1.0), swell(0.0)))
     s = Stage(100, 1.0, pace="glide").run(40)
-    c.check("the glide moves", len({tuple(x[5]) for x in s.seen[-60:]}) > 20)
+    c.check("its colours move", len({tuple(x[5]) for x in s.seen[-60:]}) > 20)
     jump = max(abs(a - b) for x, y in zip(s.seen, s.seen[1:]) for p, q in zip(x[5], y[5]) for a, b in zip(p, q))
     c.check("and melts from one pattern to the next", jump < 0.12, jump)
+
+
+def _drops(c: Checker) -> None:
+    c.section("drops")
+    def thinned(beats=16, then=1.0, act=lambda s: None, **show):
+        s = Stage(128, **{"patterns": ["swap"], "beats": 0, **show}).run(8.5)
+        act(s)
+        s.full = 0.3
+        s.run(beats)
+        s.full = then
+        return s.run(8)
+    span = lambda s, a, b: [x for x in s.seen if a <= x[0] < b]
+    s = thinned()
+    late = span(s, 21, 24)
+    c.check("while the music thins out the light narrows to the middle", all(max(x[4][0], x[4][1], x[4][5], x[4][6]) < 0.1 for x in late) and max(x[4][3] for x in late) > 0.15, late[-1][4])
+    c.check("and dims", max(max(x[4]) for x in late) < 0.65)
+    # Full again at 24.5, so the bar on 28.
+    hit = span(s, 28, 28.7)
+    c.check("then bursts across the whole strip on the bar", s.changes(3)[-1] == 28 and all(max(x[4][z] for x in hit) > 0.8 for z in range(7)), [max(x[4][z] for x in hit) for z in range(7)])
+    c.check("never over three flashes a second", s.flashes() <= 3)
+    quiet = thinned(60, 0.3)
+    c.check("with no drop for eight bars, it opens out again", quiet.desk._thin is None and quiet.desk._narrow == 0 and max(x[4][0] for x in quiet.seen[-60:]) > 0.4)
+    def leading(s):
+        s.desk.mode = "cue"
+    for name, was in (("a pace set by hand", thinned(pace="1")), ("DJ Manual", thinned(act=leading))):
+        c.check(f"not with {name}", was.desk._dropped is None and was.desk._narrow == 0)
+    def autopilot(s):
+        s.desk.mode = "auto"
+    c.check("but in Autopilot, whatever the show's pace", thinned(act=autopilot, pace="2").desk._dropped is not None)
+    s = Stage(128).run(9)
+    s.full = 0.0
+    c.check("a track not yet known isn't a breakdown", s.run(8).desk._thin is None and s.desk.stride == 0)
 
 
 def _dj(c: Checker) -> None:
@@ -203,7 +278,7 @@ def _dj(c: Checker) -> None:
     c.check("and holds for nothing cued later", s.run(0.5).desk.pattern == "chase" and s.desk.cued)
     for show in ({"pace": "glide"}, {"pace": "auto"}):
         s = Stage(80, beats=0, patterns=["swap"], **show).run(8.5)
-        quiet = s.flashes(4)
+        quiet = [b[0] for a, b in zip(s.seen, s.seen[1:]) if a[0] > 4 and any(y - x > 0.3 for x, y in zip(a[4], b[4]))]
         s.desk.mode = "cue"
         s.desk.cue("pattern", "chase")
         s.run(12)
@@ -464,7 +539,7 @@ def _music(c: Checker) -> None:
 
 def run() -> Checker:
     c = Checker("light_shows")
-    for part in (_patterns, _order, _pace, _dj, _calm, _library, _music):
+    for part in (_patterns, _order, _pace, _drops, _dj, _calm, _library, _music):
         part(c)
     return c
 

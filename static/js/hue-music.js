@@ -18,7 +18,7 @@ let timer = null;
 
 const card = ieee => document.querySelector(`[data-strip-music="${ieee}"]`);
 const LOOKS = { disco: 'Disco', pulse: 'Pulse' };
-const PACES = { auto: 'Auto', glide: 'Glide', 4: 'Every 4 beats', 2: 'Every 2', 1: 'Every beat' };
+const PACES = { auto: 'Auto', glide: 'Flow', 4: 'Every 4 beats', 2: 'Every 2', 1: 'Every beat' };
 const DOING = {
     waiting: 'Waiting for the zone to play.',
     following: 'Following the music. The brightness slider sets the most it reaches.',
@@ -104,7 +104,7 @@ function body(ieee) {
         ${s.zone ? part('Look', wrap(Object.entries(LOOKS).map(([k, name]) => pick(`data-music-look="${k}"`, k === s.look, name)).join(''))) : ''}
         ${s.zone ? tempo(s) : ''}
         ${disco ? part('Flashes', wrap(s.paces.map(p => pick(`data-music-pace="${p}"`, p === s.pace, PACES[p] || p)).join('')),
-        'Auto glides with slow or quiet music and flashes with fast, full music.')
+        'Flow sends smooth waves of light round the strip. Auto flows with slow or quiet music, flashes with fast, full music, and bursts on a drop.')
             + part('Beats before the pattern changes', wrap(s.beat_choices.map(n => pick(`data-music-beats="${n}"`, n === s.beats, n || 'Never')).join('')))
             + part('Patterns', order(s)) : ''}
         ${part('Colours', colours(s, preset, draft.set))}

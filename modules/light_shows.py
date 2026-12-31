@@ -14,8 +14,10 @@ from typing import Any, Dict, List, Optional
 
 from modules import hue_presets
 
-PATTERNS = {"swap": "Swap", "burst": "Burst", "chase": "Chase", "sweep": "Sweep"}
-PACES = ("auto", "glide", "4", "2", "1")            # the numbers: beats from one flash to the next
+PATTERNS = {"swap": "Swap", "burst": "Burst", "chase": "Chase", "sweep": "Sweep", "comet": "Comet",
+            "collide": "Collide", "ripple": "Ripple", "fireworks": "Fireworks", "meter": "Meter"}
+# The numbers: beats from one flash to the next. "glide" is called Flow; saved shows hold the older name.
+PACES = ("auto", "glide", "4", "2", "1")
 BEATS = (1, 2, 4, 8, 16, 32, 0)                    # before the pattern changes; 0 is never
 DEFAULT = {"pace": "auto", "beats": 4, "patterns": list(PATTERNS), "shuffle": False}
 FIELDS = (*DEFAULT, "preset")
