@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-Run every Shelly and ESPHome test.
+Run every Shelly, ESPHome and Hue Sync test.
 
     python3 tests/wifi_devices/run_all.py
 
-No network and no hardware. The route tests run only where FastAPI
-imports; elsewhere they report themselves skipped.
+No hardware, and no network beyond this machine. The route tests run only where
+FastAPI imports, and the sync box tests where the zmm_huesync wheel is
+installed; elsewhere they report themselves skipped.
 Exits non-zero if anything failed.
 """
 
@@ -19,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-PY_MODULES = ["test_shelly", "test_esphome", "test_lan_routes"]
+PY_MODULES = ["test_shelly", "test_esphome", "test_lan_routes", "test_huesync", "test_huesync_wiring", "test_hue_stream", "test_hue_bridge", "test_hue_presets", "test_beat_tracker", "test_light_shows", "test_hue_music"]
 
 
 def main() -> int:

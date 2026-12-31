@@ -20,22 +20,24 @@ camera ──RTSP──▶ go2rtc (sidecar, API only) ◀──HTTP/WS, Basic au
 | `modules/onvif.py` | WS-Discovery, profiles and stream URIs, pull-point motion events |
 | `routes/camera_routes.py` | API and the stream websocket |
 | `static/js/cameras-page.js`, `static/js/camera-player.js` | the tab, the player |
+| `static/js/camera-zones.js`, `static/js/camera-recordings.js`, `static/js/camera-people.js` | the zone editor, the Recordings and People views |
 | `data/cameras.json` | cameras — no credentials |
 | `config/secrets.yaml` → `cameras`, `go2rtc` | camera credentials; go2rtc's API credentials |
 | `data/go2rtc/go2rtc.yaml` | go2rtc's config, written by ZMM (0600) |
 
 ## Finding your way
 
-The Cameras tab has three views: **Live** (the grid; streams run only while it
-shows), **Recordings** ([recordings.md](recordings.md)), and **Settings**
-(admin): streaming and detection at a glance, and the camera list. **Add
-camera** and **Edit** open one window with a tab each for **Stream**,
+The Cameras tab has four views: **Live** (the grid; streams run only while it
+shows), **Recordings** ([recordings.md](recordings.md)), **People** (who face
+recognition knows; shown to accounts with `vision:enrol` —
+[vision.md](vision.md) §Faces), and **Settings** (admin): streaming and
+detection at a glance, and the camera list. **Add camera** and **Edit** open one window with a tab each for **Stream**,
 **Detection**, **Zones** and **Recording**.
 
 ## Setting up
 
-1. **ZMM Manager → Services → go2rtc → Enable** (the Cameras tab's Manage
-   panel links there). Like Beekeeper and Ollama, go2rtc is an external
+1. **ZMM Manager → Services → Cameras → go2rtc → Enable** (the Cameras tab's
+   **Settings** view links there). Like Beekeeper and Ollama, go2rtc is an external
    container, so the Manager owns it: it pulls `docker.io/alexxit/go2rtc:1.9.14`
    and starts `zigbee-matter-manager-go2rtc` on host networking, mounting only
    ZMM's `data/go2rtc` folder, where ZMM has already written the config.
@@ -61,10 +63,11 @@ the camera's sub-stream it is a few percent (one camera here went from 49% to
 **Finding the sub-stream.** Most cameras send two or more streams of the same
 picture at different sizes.
 
-- **ONVIF cameras:** **Read streams** on the Stream tab lists each profile with
-  its size. The small one (often 640×360 or 640×480) is the sub-stream. Picking
-  it fills the Stream URL, so pick it, copy the URL, pick the large one again
-  for live view, and paste the copy into the Detection tab.
+- **ONVIF cameras:** while adding the camera, pick it under **Find ONVIF
+  cameras** and **Read streams** lists each profile with its size. The small one
+  (often 640×360 or 640×480) is the sub-stream. Picking it fills the Stream URL,
+  so pick it, copy the URL, pick the large one again for live view, and paste
+  the copy into the Detection tab. **Edit** has no **Read streams**.
 - **By hand:** the usual paths below. They are common, not guaranteed; the
   camera's manual or its web page has the real one.
 
@@ -104,20 +107,23 @@ ZMM writes go2rtc's whole config:
   too (go2rtc otherwise skips auth for local requests).
 - **Its RTSP, WebRTC and HomeKit servers are off.** Left on, the RTSP server
   re-publishes every camera on `:8554` with no password.
-- **Streams are not in the file.** ZMM puts each camera in through the API
+- **ZMM writes no streams to the file.** It puts each camera in through the API
   (as `zmm_<id>`, credentials joined into the URL only there) and, every
   minute, puts back any go2rtc has lost to a restart and removes ones it no
-  longer has. Streams not named `zmm_*` are left alone.
+  longer has. Streams not named `zmm_*` or `zmmd_*` are left alone. go2rtc
+  itself saves what it is given into the file, so `go2rtc.yaml` does end up
+  holding camera logins; ZMM creates it owner-only (0600).
 - **Only `rtsp`, `rtsps`, `http` and `https` sources are accepted.** go2rtc
   also understands `exec:` and `ffmpeg:` sources, which run commands.
 
 **Where it listens.** Under podman, ZMM runs in a host-network pod, so go2rtc
 listens on `127.0.0.1:1984` and nothing else on the LAN can reach it. Under
-docker ZMM is not on the host network, so the installer sets go2rtc to `:1984`
-and ZMM to reach it at `host.docker.internal:1984`; the API password then
-crosses the LAN in Basic auth on any request to it, so firewall `1984` to the
-host. Both are editable under **Manage → Address**, which rewrites the config
-and tells go2rtc to reload it (its own `/api/restart`).
+docker ZMM is not on the host network and the installer doesn't run the ZMM
+Manager, so [run go2rtc yourself](#running-go2rtc-yourself), listening on
+`:1984`, and give ZMM the host's address for it; the API password then crosses
+the LAN in Basic auth on any request to it, so firewall `1984` to the host. Both
+addresses are editable under **Cameras → Settings → go2rtc address**, which
+rewrites the config and tells go2rtc to reload it (its own `/api/restart`).
 
 **After a reboot or outage.** Enabling also asks the host for a boot-time
 service — a systemd unit (`zmm-go2rtc.service`) or OpenRC script that runs the
@@ -133,8 +139,10 @@ upgrade.
 ### Running go2rtc yourself
 
 If go2rtc already runs elsewhere, run it with a config like ZMM's — API only, credentials, `local_auth: true` — and
-enter its address and the API username/password under **Manage → Address**.
-ZMM only needs the API.
+enter its address under **Cameras → Settings → go2rtc address**. The API
+username and password aren't on that form: set `username` and `password` under
+`go2rtc` in `config/secrets.yaml` and restart ZMM, or send them to
+`PUT /api/cameras/go2rtc`. ZMM only needs the API.
 
 ## Live view
 
@@ -211,7 +219,7 @@ animal detection is in [vision.md](vision.md); recording and clips in
 | `GET /api/cameras` | cameras (no credentials), online, motion; go2rtc error if any |
 | `GET /api/cameras/{id}/snapshot` | JPEG, `no-store` |
 | `WS /api/cameras/{id}/stream` | MSE stream, proxied |
-| `POST /api/cameras` | add `{name, url, username?, password?, onvif?: {host, port}, motion?, enabled?}` |
+| `POST /api/cameras` | add `{name, url, username?, password?, onvif?: {host, port}, motion?, enabled?, detect?, record?}`; `detect` is in [vision.md](vision.md) §API, `record` in [recordings.md](recordings.md) |
 | `PUT /api/cameras/{id}` | edit; a blank password keeps the stored one, `clear_credentials` removes them |
 | `DELETE /api/cameras/{id}` | remove (and its credentials and stream) |
 | `POST /api/cameras/discover` | ONVIF cameras on the hub's network |
@@ -227,4 +235,4 @@ In the ZMM Manager (`:8001`; actions need the Manager token):
 | `POST /go2rtc/enable` | pull, create and start (or start); requests the boot-time service |
 | `POST /go2rtc/disable` | `{remove?}`; removes the service, then stops |
 | `POST /go2rtc/restart` | |
-| `POST /go2rtc/service` | `{action: install|remove|check}` |
+| `POST /go2rtc/service` | `{action}`: `install`, `remove` or `check` |

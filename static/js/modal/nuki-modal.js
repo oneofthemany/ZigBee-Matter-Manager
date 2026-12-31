@@ -10,6 +10,7 @@
  */
 
 import { renderAutomationTab, initAutomationTab } from './automation.js';
+import { NO_LOCK_ACCESS, canUseLocks } from '../utils.js';
 
 const log = zmmLog('nuki-modal');
 
@@ -137,6 +138,7 @@ function renderNukiModal(l) {
         { action: 'lock_n_go', label: "Lock 'n' Go", icon: 'fa-walking', btn: 'primary',
           title: 'Unlocks now, relocks automatically after the Nuki-configured delay' },
     ];
+    const mayUse = canUseLocks();
     pane.innerHTML = `
     <div class="row g-3 mb-3 text-center">
       <div class="col-4">
@@ -166,12 +168,13 @@ function renderNukiModal(l) {
 
     <div class="d-flex gap-2 flex-wrap justify-content-center mb-2">
       ${actions.map(a => `
-        <button class="btn btn-outline-${a.btn}" ${l.available === false ? 'disabled' : ''}
+        <button class="btn btn-outline-${a.btn}" ${l.available === false || !mayUse ? 'disabled' : ''}
                 ${a.title ? `title="${esc(a.title)}"` : ''}
                 onclick="window.nukiModalAction('${esc(a.action)}')">
           <i class="fas ${a.icon} me-1"></i> ${esc(a.label)}
         </button>`).join('')}
     </div>
+    ${mayUse ? '' : `<div class="text-center text-muted small mb-2">${NO_LOCK_ACCESS}</div>`}
     <div id="nukiModalHint" class="text-center text-muted small">
       ${l.cached
         ? '<i class="fas fa-history me-1"></i>cached state — refreshing…'

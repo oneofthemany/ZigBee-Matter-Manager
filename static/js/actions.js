@@ -8,133 +8,56 @@ import { getTimestamp } from './utils.js';
 import { state } from './state.js';
 import { refreshModalState } from './device-modal.js';
 import { confirmDialog, promptDialog } from './dialogs.js';
+import { expectedState, guessState } from './device-readings.js';
+import { dropSlider, holdSlider, onSliderSettled, sliderValue } from './slider-hold.js';
 
 const log = zmmLog('actions');
 
 // We need to expose these functions if they are called from HTML onclick handlers
 // But generally main.js handles the window assignment.
 
-/**
- * Compute the optimistic state delta for a successful command.
- * Returns an object of state keys to merge into device.state, or null
- * if the command has no predictable state effect.
- */
-function optimisticDeltaFor(command, value, endpoint) {
-    const ep = endpoint || 1;
-    const epSuffix = `_${ep}`;
-    const delta = {};
-
-    switch (command) {
-        case 'on':
-            delta.state = 'ON';
-            delta.on = true;
-            delta[`state${epSuffix}`] = 'ON';
-            delta[`on${epSuffix}`] = true;
-            return delta;
-
-        case 'off':
-            delta.state = 'OFF';
-            delta.on = false;
-            delta[`state${epSuffix}`] = 'OFF';
-            delta[`on${epSuffix}`] = false;
-            return delta;
-
-        case 'toggle': {
-            // Flip from current state
-            return null; // handled specially — caller reads current state
-        }
-
-        case 'brightness':
-        case 'level': {
-            if (value == null) return null;
-            const v = Number(value);
-            delta.brightness = v <= 100 ? v : Math.round(v / 2.54);
-            delta.level = v <= 100 ? Math.round(v * 2.54) : v;
-            delta[`brightness${epSuffix}`] = delta.brightness;
-            delta.state = 'ON';
-            delta.on = true;
-            return delta;
-        }
-
-        case 'color_temp':
-            if (value == null) return null;
-            // value is kelvin; ZCL stores mireds
-            delta.color_temp = Math.round(1000000 / Number(value));
-            return delta;
-
-        case 'temperature':
-            if (value == null) return null;
-            delta.occupied_heating_setpoint = Number(value);
-            delta.heating_setpoint = Number(value);
-            delta.temperature_setpoint = Number(value);
-            delta.target_temp = Number(value);
-            return delta;
-
-        case 'system_mode':
-            if (value == null) return null;
-            delta.system_mode = value;
-            return delta;
-
-        case 'position':
-            if (value == null) return null;
-            delta.position = Number(value);
-            return delta;
-
-        case 'open':
-            delta.state = 'open';
-            delta.position = 100;
-            return delta;
-
-        case 'close':
-            delta.state = 'closed';
-            delta.position = 0;
-            return delta;
-
-        default:
-            return null;  // unknown command → no optimistic update
-    }
-}
-
  /**
-  * Apply an optimistic delta to the in-memory device and refresh visible UI.
-  * Returns an undo that puts back the keys the delta overwrote.
+  * Show what a command should do before the device answers. Returns the guess,
+  * to keep or undo.
   */
- function applyOptimisticUpdate(ieee, delta) {
-     if (!delta) return () => {};
+ function applyOptimisticUpdate(ieee, command, value, endpoint) {
      const normIeee = String(ieee).toLowerCase();
-     const devIndex = state.devices.findIndex(
-         d => String(d.ieee).toLowerCase() === normIeee
-     );
-     if (devIndex === -1) return () => {};
-
-     const dev = state.devices[devIndex];
-     const before = {};
-     for (const k of Object.keys(delta)) before[k] = dev.state?.[k];
-     dev.state = { ...(dev.state || {}), ...delta };
-     dev.last_seen_ts = Date.now();
+     const dev = state.devices.find(d => String(d.ieee).toLowerCase() === normIeee);
+     if (!dev) return guessState(ieee, null);
      state.deviceCache[dev.ieee] = dev;
+     const delta = expectedState(dev, command, value, endpoint);
+     if (!delta) return guessState(ieee, null);
+     const guess = guessState(dev.ieee, delta);
      refreshVisibleDevice(dev);
-
-     return () => {
-         const st = { ...(dev.state || {}) };
-         for (const [k, v] of Object.entries(before)) {
-             if (v === undefined) delete st[k];
-             else st[k] = v;
-         }
-         dev.state = st;
-         refreshVisibleDevice(dev);
+     return {
+         keep: guess.keep,
+         undo() {
+             guess.undo();
+             dropSlider(`dev:${dev.ieee}:`);
+             refreshVisibleDevice(state.deviceCache[dev.ieee] || dev);
+         },
      };
  }
 
+const positionKey = ieee => `dev:${ieee}:pos`;
+
+// device-status.js is a plain script and can't import.
+window._shownPosition = (ieee, reported) => sliderValue(positionKey(ieee), reported);
+
+function refreshRow(ieee) {
+    if (!window._enhanceDeviceTable) return;
+    const row = document.querySelector(`tr[data-ieee="${ieee}"]`);
+    if (row) row.dataset.enhanced = 'false';
+    window._enhanceDeviceTable();
+}
+
+onSliderSettled('dev:', key => {
+    if (key.endsWith(':pos')) refreshRow(key.slice('dev:'.length, -':pos'.length));
+});
+
  function refreshVisibleDevice(dev) {
      const normIeee = String(dev.ieee).toLowerCase();
-
-     // Refresh the table row (if device-status.js or devices.js exposes it)
-     if (window._enhanceDeviceTable) {
-         const row = document.querySelector(`tr[data-ieee="${dev.ieee}"]`);
-         if (row) row.dataset.enhanced = 'false';
-         window._enhanceDeviceTable();
-     }
+     refreshRow(dev.ieee);
 
      // Refresh the modal if it's open for this device
      const openIeee = state.currentDeviceIeee
@@ -177,17 +100,12 @@ export async function sendCommand(ieee, command, value = null, endpoint = null) 
 
     // Shown before the request: the reply waits for the radio's ACK and its
     // retries, so updating only on success makes every tap feel seconds late.
-    let expected = command;
-    if (command === 'toggle') {
-        const normIeee = String(ieee).toLowerCase();
-        const dev = state.devices.find(d => String(d.ieee).toLowerCase() === normIeee);
-        const ep = endpoint || 1;
-        const currentOn = dev?.state?.[`on_${ep}`] !== undefined ? dev.state[`on_${ep}`] : dev?.state?.on;
-        expected = dev?.state ? (currentOn ? 'off' : 'on') : null;
+    if (command === 'open' || command === 'close') holdSlider(positionKey(ieee), command === 'open' ? 100 : 0, 2);
+    else if (command === 'stop') {
+        dropSlider(positionKey(ieee));
+        if (state.deviceCache[ieee]) refreshVisibleDevice(state.deviceCache[ieee]);
     }
-    const undo = expected
-        ? applyOptimisticUpdate(ieee, optimisticDeltaFor(expected, value, endpoint))
-        : () => {};
+    const guess = applyOptimisticUpdate(ieee, command, value, endpoint);
 
     try {
         const body = { ieee, command, value };
@@ -201,6 +119,7 @@ export async function sendCommand(ieee, command, value = null, endpoint = null) 
         const data = await res.json();
 
         if (data.success) {
+            guess.keep();
             addLogEntry({
                 timestamp: getTimestamp(),
                 level: 'INFO',
@@ -208,8 +127,8 @@ export async function sendCommand(ieee, command, value = null, endpoint = null) 
             });
             return data;
         } else {
-            undo();
-            const errMsg = data.error || 'Device did not respond';
+            guess.undo();
+            const errMsg = data.error || data.detail || 'Device did not respond';
             window.toast.error(`Command "${command}"${epLabel} failed: ${errMsg}`);
             addLogEntry({
                 timestamp: getTimestamp(),
@@ -219,7 +138,7 @@ export async function sendCommand(ieee, command, value = null, endpoint = null) 
             return data;
         }
     } catch (e) {
-        undo();
+        guess.undo();
         const errMsg = e?.message || 'Network error';
         window.toast.error(`Command "${command}"${epLabel} failed: ${errMsg}`);
         addLogEntry({

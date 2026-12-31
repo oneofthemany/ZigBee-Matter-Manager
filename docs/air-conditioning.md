@@ -14,6 +14,9 @@ wrap.
 Both libraries are optional dependencies: the module degrades to reporting
 "library not installed" rather than breaking the app.
 
+Units are discovered, bound and removed in **Settings → API → Air Con**, and
+controlled from the device list's **Manage** button.
+
 ## Config
 
 ```yaml
@@ -26,6 +29,7 @@ ac:
       port: 7000             # gree default 7000, midea default 6444
       mac: "ab12cd34ef56"    # gree only
       key: "..."             # gree bind key / midea key
+      cipher: 1              # gree only (1/2), learned with the key
       device_id: 12345       # midea only (appliance id)
       token: "..."           # midea only
       protocol: 3            # midea only (1/2/3)
@@ -41,12 +45,13 @@ Every adapter reports and accepts the same shape:
 ```
 { power: bool, mode: auto|cool|dry|fan|heat,
   target_c: float, current_c: float|None,
-  fan: auto|low|medium|high|turbo,
+  fan: auto|silent|low|medium|high|turbo,
   swing_v: bool, swing_h: bool,
   extras: {toggle_name: bool, ...} }        # only supported toggles
 ```
 
-plus a `capabilities` block describing what the unit supports:
+Midea units also report `outdoor_c`. With it comes a `capabilities` block
+describing what the unit supports:
 
 ```
 { modes: [...], fan: [...], swing_v: bool, swing_h: bool,
@@ -58,7 +63,9 @@ plus a `capabilities` block describing what the unit supports:
 Midea capabilities come from the protocol's B5 capability frames, decoded by
 `midea-local` on every refresh. Gree has no capability query, so support is
 inferred from which props the unit echoes back in its status response
-(`raw_properties`); an empty echo falls back to the standard Gree set.
+(`raw_properties`); an empty echo falls back to the standard Gree set. A unit's
+last good status, capabilities included, is kept in `data/ac_status_cache.json`,
+so its controls can be drawn before the unit answers.
 
 Normalised toggle names accepted by `control()`, mapped per brand: `turbo`,
 `quiet`, `xfan`, `light`, `sleep`, `anion`, `eco`, `display`, `indirect_wind`.
@@ -95,15 +102,17 @@ protocol is `wifi`; the frontend routes **Manage** to the AC modal via
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/ac/units` | configured units with live status |
-| `POST /api/ac/discover` | LAN scan for both protocols |
+| `POST /api/ac/discover` | LAN scan for both protocols; a configured Midea unit found at a new address has its `host` updated |
 | `POST /api/ac/units` | add or update a unit |
 | `DELETE /api/ac/units/{unit_id}` | remove a unit |
 | `GET /api/ac/units/{unit_id}/status` | live status |
 | `POST /api/ac/units/{unit_id}/control` | `{power, mode, target_c, fan, ...}` |
 | `POST /api/ac/units/{unit_id}/bind` | midea: fetch token/key (preset cloud account by default); gree: force a fresh key bind |
 | `GET /api/ac/units/{unit_id}/timers` | list timers |
-| `POST /api/ac/units/{unit_id}/timer` | `{in_minutes, changes}` |
+| `POST /api/ac/units/{unit_id}/timer` | `{in_minutes, changes}`; at most 24 hours ahead |
 | `DELETE /api/ac/timers/{timer_id}` | cancel a timer |
+
+Every `GET` needs `heating:read`, everything else `heating:write`.
 
 Config is read per request so Settings edits apply without a restart.
 

@@ -401,7 +401,7 @@ class AlarmPanel:
         if ieee in self.bypassed and changed.get("contact") is True:
             self.bypassed.remove(ieee)          # closed again: back in the zone
             return
-        if not self.state.startswith("armed_") and self.state != ARMING:
+        if not self.state.startswith("armed_") and self.state not in (ARMING, PENDING):
             return
         zone = next((z for z in self._zones_for(self.armed_mode) if z["ieee"] == ieee), None)
         if zone is None or ieee in self.bypassed:
@@ -409,8 +409,14 @@ class AlarmPanel:
         what = _tripped(changed)
         if what is None or self.state == ARMING:
             return                              # leaving the house trips sensors
+        if self.state == PENDING:
+            # Motion waits: whoever is coming in walks past it to disarm.
+            if changed.get("tamper") is True:
+                what = "tampered"
+            elif what != "opened" or zone["entry"]:
+                return
         self.cause = {"ieee": ieee, "name": self._name(ieee), "event": what, "at": self._clock()}
-        delay = int(self.config["entry_delay_s"]) if zone["entry"] else 0
+        delay = int(self.config["entry_delay_s"]) if zone["entry"] and self.state != PENDING else 0
         if delay > 0:
             self._move(PENDING, "sensor", self._clock() + delay)
         else:

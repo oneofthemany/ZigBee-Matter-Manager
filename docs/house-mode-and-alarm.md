@@ -54,16 +54,21 @@ disarm (PIN) from any state ──▶ disarmed
 ```
 
 - **Zones** are sensors, each watched in the armed modes you tick. An *entry*
-  zone (the door you come in by) gives the entry delay; every other zone
+  zone (the door you come in by) gives the entry delay (default 30 s); every other zone
   triggers at once. A zone trips on a contact opening, motion/occupancy, or
   tamper — so a camera with ONVIF motion is a zone too ([cameras.md](cameras.md)).
+- **During the entry delay** the other zones are still watched: a door or window
+  that isn't an entry zone opening, or a tamper on any zone, sounds the alarm at
+  once and the alert names it. Motion waits for the delay to end, because you may
+  walk past a sensor on the way to disarm, and an entry zone tripping again
+  doesn't restart it.
 - **The exit delay** is per mode (default 60 s away, none for home and night).
   Nothing trips while it runs — leaving the house trips sensors.
 - **Triggered** switches the sirens on, and alerts everyone (or the chosen
   people) urgently: Web Push plus every Other channel they have
   ([notifications.md](notifications.md) §Other channels) unless they unticked
-  *Alarm* there. After the siren time the sirens go off and the alarm stays
-  armed; the cause stays on record until disarmed.
+  *Alarm* there. After the siren time (default 3 min; 0 means until disarmed) the
+  sirens go off and the alarm stays armed; the cause stays on record.
 - **Arming with something open** is refused with the list. *Arm anyway*
   bypasses those sensors until they report closed, then watches them again.
 - **Restarts**: state is saved on every change with wall-clock deadlines, so an

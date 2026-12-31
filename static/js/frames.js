@@ -8,6 +8,12 @@
  */
 
 import { state } from './state.js';
+import { UNKNOWN, expectedState, guessState, isOnAt, reading, show } from './device-readings.js';
+import {
+    CT_MAX_K, CT_MIN_K, CT_REST_K, allRefused, deviceOf, groupColor, groupIsOn, groupKelvin, groupLevel,
+    guessGroupPower, hexToHS, hsToHex, kelvinOf,
+} from './group-readings.js';
+import { dropSlider, holdSlider, onSliderSettled, renderAround, sliderAttrs, sliderValue } from './slider-hold.js';
 
 const log = zmmLog('frames');
 
@@ -71,48 +77,25 @@ const READOUT_ICONS = {
 
 // state helpers (match the conventions in modal/control.js)
 
-/**
- * The live device behind a cell.
- *
- * deviceCache is the fast path, but on the dashboard it is filled as a side
- * effect of rendering the device table — so a table filtered to one tab leaves
- * every other device missing from it, and a frame full of cells with no state.
- * Falling back to state.devices (and adopting what it finds) means a cell shows
- * what the device is doing regardless of what the table happens to be showing.
- */
-function devOf(cell) {
-    if (!cell?.ieee) return null;
-    const cached = state.deviceCache?.[cell.ieee];
-    if (cached) return cached;
-
-    const dev = (state.devices || []).find(d => d.ieee === cell.ieee);
-    if (dev && state.deviceCache) state.deviceCache[cell.ieee] = dev;
-    return dev || null;
-}
+const devOf = cell => deviceOf(cell?.ieee);
 
 function stateOf(cell) {
     return devOf(cell)?.state || {};
 }
 
-/** on/off, endpoint-aware. Mirrors modal/control.js:355. */
-function isOn(cell, ep = 1) {
-    const s = stateOf(cell);
-    let v = s[`on_${ep}`];
-    if (v === undefined && ep === 1) v = s.on;
-    if (v !== undefined) return v === true || v === 1 || v === 'ON';
-    if (ep === 1 && s.state !== undefined) return s.state === 'ON' || s.state === true;
-    return false;
+/** true, false, or undefined when never reported (device-readings.js). */
+function isOn(cell, ep) {
+    return isOnAt(devOf(cell), ep);
 }
 
-function brightnessOf(cell, ep = 1) {
-    const s = stateOf(cell);
-    const v = s[`brightness_${ep}`] !== undefined ? s[`brightness_${ep}`] : (ep === 1 ? s.brightness : undefined);
-    return typeof v === 'number' ? Math.round(v) : 0;
+function brightnessOf(cell, ep) {
+    const v = reading(devOf(cell), devOf(cell)?.lan_kind ? 'level' : 'brightness', ep);
+    return typeof v === 'number' ? Math.round(v) : undefined;
 }
 
 function positionOf(cell) {
-    const s = stateOf(cell);
-    return typeof s.position === 'number' ? Math.round(s.position) : 50;
+    const { position } = stateOf(cell);
+    return typeof position === 'number' ? Math.round(position) : undefined;
 }
 
 function setpointOf(cell) {
@@ -121,94 +104,20 @@ function setpointOf(cell) {
     return typeof v === 'number' ? v : null;
 }
 
-/**
- * Colour temperature in kelvin, endpoint-aware.
- *
- * The device reports mireds (ZCL's unit), the slider and the `color_temp`
- * command both speak kelvin, and the two are reciprocals — the same conversion
- * modal/control.js does. 2700K is the fallback a warm-white bulb starts at.
- */
-function colorTempKelvinOf(cell, ep = 1) {
-    const s = stateOf(cell);
-    const mireds = s[`color_temp_${ep}`] || (ep === 1 ? s.color_temp : null);
-    if (!mireds) return 2700;
-    return Math.min(CT_MAX_K, Math.max(CT_MIN_K, Math.round(1000000 / mireds)));
-}
+const colorTempKelvinOf = (cell, ep) => kelvinOf(devOf(cell), ep);
 
 /** The swatch colour, from reported hue/saturation on the ZCL 0-254 scale. */
 function colorHexOf(cell, ep = 1) {
     const s = stateOf(cell);
-    const hue = s[`hue_${ep}`] ?? s.hue ?? s.color_hue ?? 0;
+    const hue = s[`hue_${ep}`] ?? s.hue ?? s.color_hue;
+    if (hue === undefined) return '#ffffff';
     const sat = s[`saturation_${ep}`] ?? s.saturation ?? s.color_saturation ?? 254;
     return hsToHex(Math.round((hue / 254) * 360), Math.round((sat / 254) * 100));
 }
 
-// colour conversion — a local copy because utils.js is a dashboard module and
-// the standalone /frames page deliberately doesn't load it (frames-page.js).
-
-function hsToHex(h, s) {
-    const sat = s / 100;
-    const a = sat * 0.5;
-    const f = n => {
-        const k = (n + h / 30) % 12;
-        const v = 0.5 - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
-        return Math.round(255 * v).toString(16).padStart(2, '0');
-    };
-    return `#${f(0)}${f(8)}${f(4)}`;
-}
-
-function hexToHS(hex) {
-    const r = parseInt(hex.slice(1, 3), 16) / 255;
-    const g = parseInt(hex.slice(3, 5), 16) / 255;
-    const b = parseInt(hex.slice(5, 7), 16) / 255;
-    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-    const s = max === 0 ? 0 : d / max;
-    let h = 0;
-    if (d !== 0) {
-        if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
-        else if (max === g) h = (b - r) / d + 2;
-        else h = (r - g) / d + 4;
-        h /= 6;
-    }
-    return { h: Math.round(h * 360), s: Math.round(s * 100) };
-}
-
-// ── group cells (a Zigbee group's own control tile, see resolve_group_cell) ─
-
-/**
- * Aggregate readouts for a group cell, reusing the per-device helpers above
- * against each member — a group cell has no ieee of its own to look up.
- */
-function groupIsOn(cell) {
-    return (cell.members || []).some(ieee => isOn({ ieee }));
-}
-
-function groupBrightnessPct(cell) {
-    const vals = (cell.members || []).map(ieee => brightnessOf({ ieee }));
-    return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0;
-}
-
-function groupPositionPct(cell) {
-    const vals = (cell.members || []).map(ieee => positionOf({ ieee }));
-    return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 50;
-}
-
-/** First member that reports a colour temperature — an average of kelvin is meaningless. */
-function groupColorTempKelvin(cell) {
-    for (const ieee of cell.members || []) {
-        const s = state.deviceCache?.[ieee]?.state || {};
-        if (s.color_temp) return colorTempKelvinOf({ ieee });
-    }
-    return 2700;
-}
-
-/** Likewise for colour: show a member's, not a blend of everyone's. */
 function groupColorHex(cell) {
-    for (const ieee of cell.members || []) {
-        const s = state.deviceCache?.[ieee]?.state || {};
-        if (s.hue !== undefined || s.color_hue !== undefined) return colorHexOf({ ieee });
-    }
-    return '#ffffff';
+    const c = groupColor(cell.members);
+    return c ? hsToHex(c.h, c.s) : '#ffffff';
 }
 
 // readout formatting
@@ -284,10 +193,6 @@ function readoutHtml(cell, r) {
 
 // controls
 
-/** Kelvin range offered for tunable white — the same span modal/control.js uses. */
-const CT_MIN_K = 2000;
-const CT_MAX_K = 6500;
-
 /**
  * The endpoints to render a control row for.
  *
@@ -303,6 +208,8 @@ function endpointsOf(cell) {
     return [{ id: 1, type: cell.kind, features: cell.features || [] }];
 }
 
+const onOffText = on => (on === undefined ? UNKNOWN : on ? 'On' : 'Off');
+
 function toggleHtml(cell, epId, showEp) {
     const on = isOn(cell, epId);
     // A tile is too narrow for "Switch (EP2)", so the gang shows as a number —
@@ -311,9 +218,9 @@ function toggleHtml(cell, epId, showEp) {
         <button class="btn btn-sm ${on ? 'btn-warning' : 'btn-outline-secondary'} flex-grow-1"
                 onclick="window.frameCommand('${esc(cell.ieee)}', 'toggle', null, ${epId})"
                 ${showEp ? `title="Endpoint ${epId}"` : ''}
-                aria-label="${showEp ? `Endpoint ${epId}: ` : ''}${on ? 'On' : 'Off'}"
-                aria-pressed="${on}">
-            <i class="fas fa-power-off"></i> ${showEp ? `${epId} · ` : ''}${on ? 'On' : 'Off'}
+                aria-label="${showEp ? `Endpoint ${epId}: ` : ''}${on === undefined ? 'State unknown' : onOffText(on)}"
+                aria-pressed="${on === true}">
+            <i class="fas fa-power-off"></i> ${showEp ? `${epId} · ` : ''}${onOffText(on)}
         </button>`;
 }
 
@@ -351,22 +258,40 @@ function setpointHtml(cell, epId) {
 }
 
 /**
- * A slider with its live value beside it.
+ * A slider with its live value beside it; the thumb waits at `rest` while that
+ * is unknown.
  *
  * `oninput` moves the number while the finger is down and `onchange` sends on
  * release — one command per gesture, not one per pixel, which is what keeps a
  * drag from flooding the radio.
  */
-function sliderHtml({ icon, min, max, value, unit, label, css, onInputTarget, onChange }) {
+function sliderHtml({ id, tolerance = 2, icon, min, max, value, rest = min, unit, label, css, onInputTarget, onChange }) {
+    const key = `frame:${id}`;
+    const shown = sliderValue(key, value);
     return `
         <div class="cell-slider-row">
             <i class="fas ${icon}" aria-hidden="true"></i>
-            <input type="range" class="cell-slider" min="${min}" max="${max}" value="${value}"
+            <input type="range" class="cell-slider" min="${min}" max="${max}" value="${shown ?? rest}" ${sliderAttrs(key, tolerance)}
                    aria-label="${esc(label)}" ${css ? `style="${css}"` : ''}
                    oninput="window.frameSliderInput(this, '${onInputTarget}', '${unit}')"
                    onchange="${onChange}">
-            <span class="cell-slider-value" data-slider-value="${onInputTarget}">${value}${unit}</span>
+            <span class="cell-slider-value" data-slider-value="${onInputTarget}">${show(shown, unit)}</span>
         </div>`;
+}
+
+/** A choice, such as a sync box's mode; it drops under its label on a narrow tile. */
+function selectHtml(cell, epId, { command, label, options }) {
+    const now = stateOf(cell)[command];
+    const known = options.some(o => o.value === now);
+    return `
+        <label class="cell-slider-row flex-wrap">
+            <span class="small text-muted text-nowrap" style="flex: 0 1 5.5rem">${esc(label)}</span>
+            <select class="form-select form-select-sm" style="flex: 1 1 7rem; min-width: 0"
+                    onchange="window.frameCommand('${esc(cell.ieee)}', '${esc(command)}', this.value, ${epId})">
+                ${known ? '' : `<option value="" selected disabled>${UNKNOWN}</option>`}
+                ${options.map(o => `<option value="${esc(o.value)}" ${o.value === now ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+            </select>
+        </label>`;
 }
 
 /** Every control one endpoint offers, in the order the device modal shows them. */
@@ -384,6 +309,7 @@ function endpointControlsHtml(cell, ep, showLabel) {
 
     if (f.includes('brightness')) {
         rows += sliderHtml({
+            id: `${cell.ieee}|bri|${epId}`,
             icon: 'fa-sun', min: 0, max: 100, value: brightnessOf(cell, epId), unit: '%',
             label: 'Brightness', onInputTarget: `bri-${key}`,
             onChange: `window.frameCommand('${ieee}', 'brightness', this.value, ${epId})`,
@@ -392,7 +318,8 @@ function endpointControlsHtml(cell, ep, showLabel) {
 
     if (f.includes('color_temp')) {
         rows += sliderHtml({
-            icon: 'fa-temperature-half', min: CT_MIN_K, max: CT_MAX_K, value: colorTempKelvinOf(cell, epId), unit: 'K',
+            id: `${cell.ieee}|ct|${epId}`, tolerance: 100,
+            icon: 'fa-temperature-half', min: CT_MIN_K, max: CT_MAX_K, value: colorTempKelvinOf(cell, epId), rest: CT_REST_K, unit: 'K',
             label: 'Colour temperature', onInputTarget: `ct-${key}`,
             css: 'background: linear-gradient(to right, #ffae00, #ffead1, #fff, #d1eaff, #99ccff);',
             onChange: `window.frameCommand('${ieee}', 'color_temp', this.value, ${epId})`,
@@ -401,6 +328,7 @@ function endpointControlsHtml(cell, ep, showLabel) {
 
     if (f.includes('position')) {
         rows += sliderHtml({
+            id: `${cell.ieee}|pos|${epId}`,
             icon: 'fa-arrows-up-down', min: 0, max: 100, value: positionOf(cell), unit: '%',
             label: 'Position', onInputTarget: `pos-${key}`,
             onChange: `window.frameCommand('${ieee}', 'position', this.value, ${epId})`,
@@ -417,6 +345,8 @@ function endpointControlsHtml(cell, ep, showLabel) {
             </div>`;
     }
 
+    rows += (ep.selects || []).map(choice => selectHtml(cell, epId, choice)).join('');
+
     if (!buttons && !rows) return '';
     return `<div class="cell-ep">${buttons ? `<div class="cell-controls">${buttons}</div>` : ''}${rows}</div>`;
 }
@@ -430,8 +360,8 @@ function controlsHtml(cell) {
 
 /** Lit if anything on the device is on — one gang of two still counts. */
 function cellIsActive(cell) {
-    if (cell.is_group) return (cell.features || []).includes('toggle') && groupIsOn(cell);
-    return endpointsOf(cell).some(ep => (ep.features || []).includes('toggle') && isOn(cell, ep.id));
+    if (cell.is_group) return (cell.features || []).includes('toggle') && groupIsOn(cell.members) === true;
+    return endpointsOf(cell).some(ep => (ep.features || []).includes('toggle') && isOn(cell, ep.id) === true);
 }
 
 /**
@@ -449,12 +379,12 @@ function groupControlsHtml(cell) {
     let rows = '';
 
     if (f.includes('toggle')) {
-        const on = groupIsOn(cell);
+        const on = groupIsOn(cell.members);
         buttons += `
             <button class="btn btn-sm ${on ? 'btn-warning' : 'btn-outline-secondary'} flex-grow-1"
                     onclick="window.frameGroupCommand(${gid}, 'toggle', ${!on})"
-                    aria-pressed="${on}">
-                <i class="fas fa-power-off"></i> ${on ? 'On' : 'Off'}
+                    aria-pressed="${on === true}">
+                <i class="fas fa-power-off"></i> ${onOffText(on)}
             </button>`;
     }
 
@@ -475,7 +405,8 @@ function groupControlsHtml(cell) {
 
     if (f.includes('brightness')) {
         rows += sliderHtml({
-            icon: 'fa-sun', min: 0, max: 100, value: groupBrightnessPct(cell), unit: '%',
+            id: `${key}|bri`,
+            icon: 'fa-sun', min: 0, max: 100, value: groupLevel(cell.members, 'brightness'), unit: '%',
             label: 'Brightness', onInputTarget: `bri-${key}`,
             onChange: `window.frameGroupCommand(${gid}, 'brightness', this.value)`,
         });
@@ -483,7 +414,8 @@ function groupControlsHtml(cell) {
 
     if (f.includes('color_temp')) {
         rows += sliderHtml({
-            icon: 'fa-temperature-half', min: CT_MIN_K, max: CT_MAX_K, value: groupColorTempKelvin(cell), unit: 'K',
+            id: `${key}|ct`, tolerance: 100,
+            icon: 'fa-temperature-half', min: CT_MIN_K, max: CT_MAX_K, value: groupKelvin(cell.members), rest: CT_REST_K, unit: 'K',
             label: 'Colour temperature', onInputTarget: `ct-${key}`,
             css: 'background: linear-gradient(to right, #ffae00, #ffead1, #fff, #d1eaff, #99ccff);',
             onChange: `window.frameGroupCommand(${gid}, 'color_temp', this.value)`,
@@ -492,7 +424,8 @@ function groupControlsHtml(cell) {
 
     if (f.includes('position')) {
         rows += sliderHtml({
-            icon: 'fa-arrows-up-down', min: 0, max: 100, value: groupPositionPct(cell), unit: '%',
+            id: `${key}|pos`,
+            icon: 'fa-arrows-up-down', min: 0, max: 100, value: groupLevel(cell.members, 'position'), unit: '%',
             label: 'Position', onInputTarget: `pos-${key}`,
             onChange: `window.frameGroupCommand(${gid}, 'position', this.value)`,
         });
@@ -749,7 +682,7 @@ export function renderFrame() {
             }).join('')}
         </div>` : '';
 
-    grid.innerHTML = visibilityBannerHtml() + tabBar + shown.map(g => `
+    redrawDue = !renderAround(grid, visibilityBannerHtml() + tabBar + shown.map(g => `
         <section class="frame-group" data-group="${esc(g.key)}">
             <div class="frame-group-head">
                 <h6 class="frame-group-title">${esc(g.label)}</h6>
@@ -759,7 +692,7 @@ export function renderFrame() {
                 ${g.cells.map(cellHtml).join('')}
             </div>
         </section>
-    `).join('');
+    `).join(''));
 }
 
 /** Says what the eyes on the cells are for, and how to leave the mode. */
@@ -779,75 +712,27 @@ export function setFrameTab(id) {
     renderFrame();
 }
 
-/**
- * The cell whose slider is currently under a finger, if any.
- *
- * A range input on a touch screen never takes focus, so focus alone can't tell
- * us a drag is in progress — a websocket update arriving mid-drag would rebuild
- * the cell and snatch the slider away. Tracking the pointer covers both.
- */
-let draggingCell = null;
+/** A whole-frame redraw that had to wait for the slider in use. */
+let redrawDue = false;
 
-/**
- * How long a cell stays untouched after its slider was last moved or released.
- *
- * Same figure as the control modal's INTERACTION_DEBOUNCE_MS, for the same
- * reason: letting go fires `change`, the optimistic update and then a run of
- * websocket echoes as the device ramps to the new level. Rebuilding the cell on
- * each of those swaps the slider for a new one at whatever value the cache held
- * at that instant, which reads as the thumb jumping about. Holding the cell
- * still and rebuilding it once, from the settled state, doesn't.
- */
-const SLIDER_HOLD_MS = 2000;
-
-/** Held cells by key, each with the timer that releases it. */
-const heldCells = new Map();
-
-function cellKey(cellEl) {
-    return cellEl.dataset.groupId ? `g:${cellEl.dataset.groupId}` : `d:${cellEl.dataset.ieee}`;
+/** Open and Close show the end the blind is heading for, Stop where it really is. */
+function coverButton(key, command) {
+    if (command === 'open' || command === 'close') holdSlider(key, command === 'open' ? 100 : 0, 2);
+    else if (command === 'stop') dropSlider(key);
+    else return false;
+    return true;
 }
 
-/** Start, or restart, a cell's hold. */
-function holdCell(cellEl) {
-    if (!cellEl) return;
-    const key = cellKey(cellEl);
-    clearTimeout(heldCells.get(key));
-    heldCells.set(key, setTimeout(() => releaseCell(key), SLIDER_HOLD_MS));
+/** Redraw the cell a slider key belongs to; a group's id is `g<id>`. */
+function redrawSlider(key) {
+    if (redrawDue) { renderFrame(); return; }
+    const id = key.slice('frame:'.length).split('|')[0];
+    const group = frame?.groups.flatMap(g => g.cells).find(c => c.is_group && `g${c.group_id}` === id);
+    if (!group) framesHandleDeviceUpdate(id);
+    else if (group.members?.length) framesHandleDeviceUpdate(group.members[0]);
 }
 
-/** The hold ran out: catch the cell up with everything it sat out. */
-function releaseCell(key) {
-    heldCells.delete(key);
-    if (!frame) return;
-    const id = key.slice(2);
-    if (key.startsWith('d:')) {
-        framesHandleDeviceUpdate(id);
-        return;
-    }
-    const gc = frame.groups.flatMap(g => g.cells).find(c => c.is_group && String(c.group_id) === id);
-    if (gc?.members?.length) framesHandleDeviceUpdate(gc.members[0]);
-}
-
-function markDragging(el) {
-    draggingCell = el.closest('.frame-cell');
-    holdCell(draggingCell);
-}
-
-function endDragging() {
-    // The hold runs from the release, not from the last movement, so a thumb
-    // held still for a while is as protected as one that just stopped.
-    holdCell(draggingCell);
-    draggingCell = null;
-}
-
-/** Don't yank a slider out from under a finger, mid-drag or just after it. */
-function sliderBeingDragged(el) {
-    if (draggingCell && el.contains(draggingCell)) return true;
-    if (el === draggingCell) return true;
-    if (heldCells.has(cellKey(el))) return true;
-    return el.contains(document.activeElement) &&
-        document.activeElement.matches('input[type="range"]');
-}
+onSliderSettled('frame:', redrawSlider);
 
 /** Re-render only the cells for one device. Called on every websocket update. */
 export function framesHandleDeviceUpdate(ieee) {
@@ -859,12 +744,10 @@ export function framesHandleDeviceUpdate(ieee) {
         const dev = devOf(cell);
         if (dev) cell.available = !!dev.available;
         for (const el of document.querySelectorAll(`.frame-cell[data-ieee="${CSS.escape(ieee)}"]`)) {
-            // Classes are safe to flip under a finger; only the rebuild isn't.
             el.classList.toggle('is-offline', !cell.available);
             el.classList.toggle('is-hidden', !!cell.hidden);
             el.classList.toggle('is-active', cellIsActive(cell));
-            if (sliderBeingDragged(el)) continue;
-            el.innerHTML = cellInnerHtml(cell);
+            renderAround(el, cellInnerHtml(cell));
         }
     }
 
@@ -874,8 +757,7 @@ export function framesHandleDeviceUpdate(ieee) {
     for (const gc of allCells.filter(c => c.is_group && c.members?.includes(ieee))) {
         for (const el of document.querySelectorAll(`.frame-cell[data-group-id="${CSS.escape(String(gc.group_id))}"]`)) {
             el.classList.toggle('is-active', cellIsActive(gc));
-            if (sliderBeingDragged(el)) continue;
-            el.innerHTML = cellInnerHtml(gc);
+            renderAround(el, cellInnerHtml(gc));
         }
     }
 }
@@ -1316,74 +1198,6 @@ export async function deleteCurrentFrame() {
 // quick actions
 
 /**
- * The state keys a command is expected to produce.
- *
- * Same keys as actions.js:optimisticDeltaFor, deliberately — the websocket echo
- * then lands on top of the guess without the tile visibly flipping back and
- * forth. Returns null for a command with no predictable effect.
- */
-function optimisticDelta(command, value, ep) {
-    const suffix = `_${ep}`;
-    const d = {};
-
-    // Gang 2 turning on must not light gang 1's toggle, so the unsuffixed keys
-    // are only written for endpoint 1 — the same rule handlers/general.py
-    // applies when it reports the change back.
-    const setOn = on => {
-        d[`on${suffix}`] = on;
-        d[`state${suffix}`] = on ? 'ON' : 'OFF';
-        if (ep === 1) {
-            d.on = on;
-            d.state = on ? 'ON' : 'OFF';
-        }
-    };
-
-    switch (command) {
-        case 'on':
-        case 'off':
-            setOn(command === 'on');
-            return d;
-        case 'brightness': {
-            const pct = Number(value);
-            d.brightness = pct;
-            d[`brightness${suffix}`] = pct;
-            // A level command implies the light comes on — the modal's slider
-            // behaves the same way, so the toggle must not lag behind it.
-            setOn(pct > 0);
-            return d;
-        }
-        case 'color_temp':
-            // Kelvin in, mireds stored — the reciprocal, as everywhere else.
-            d.color_temp = Math.round(1000000 / Number(value));
-            d[`color_temp${suffix}`] = d.color_temp;
-            return d;
-        case 'hs_color': {
-            const [h, s] = value || [];
-            if (h === undefined) return null;
-            d.hue = Math.round((h / 360) * 254);
-            d.saturation = Math.round((s / 100) * 254);
-            return d;
-        }
-        case 'position':
-            d.position = Number(value);
-            return d;
-        case 'open':
-            d.position = 100;
-            return d;
-        case 'close':
-            d.position = 0;
-            return d;
-        case 'temperature':
-            d.occupied_heating_setpoint = Number(value);
-            d.heating_setpoint = Number(value);
-            d.target_temp = Number(value);
-            return d;
-        default:
-            return null;
-    }
-}
-
-/**
  * Show a command's expected result now, and hand back an undo.
  *
  * /api/device/command doesn't answer until the radio has, which on a retrying
@@ -1393,25 +1207,10 @@ function optimisticDelta(command, value, ep) {
  */
 function applyOptimistic(ieee, command, value, ep) {
     const dev = state.deviceCache?.[ieee];
-    if (!dev) return () => {};
-
-    const cmd = command === 'toggle' ? (isOn({ ieee }, ep) ? 'off' : 'on') : command;
-    const delta = optimisticDelta(cmd, value, ep);
-    if (!delta) return () => {};
-
-    dev.state = dev.state || {};
-    const before = {};
-    for (const k of Object.keys(delta)) before[k] = dev.state[k];
-    Object.assign(dev.state, delta);
-    framesHandleDeviceUpdate(ieee);
-
-    return () => {
-        for (const [k, v] of Object.entries(before)) {
-            if (v === undefined) delete dev.state[k];
-            else dev.state[k] = v;
-        }
-        framesHandleDeviceUpdate(ieee);
-    };
+    const delta = dev ? expectedState(dev, command, value, ep) : null;
+    const guess = guessState(ieee, delta);
+    if (delta) framesHandleDeviceUpdate(ieee);
+    return guess;
 }
 
 /**
@@ -1423,15 +1222,25 @@ function applyOptimistic(ieee, command, value, ep) {
  */
 export async function frameCommand(ieee, command, value = null, endpoint = null) {
     if (!window.sendCommand) return;
-    const ep = endpoint || 1;
     const v = value === null ? null : (Array.isArray(value) || isNaN(value) ? value : Number(value));
 
-    const undo = applyOptimistic(ieee, command, v, ep);
-    const res = await window.sendCommand(ieee, command, v, endpoint);
+    // Resolved before the guess: the dashboard's sendCommand guesses again, and
+    // would flip a toggle back from what was just shown.
+    const on = command === 'toggle' ? isOn({ ieee }, endpoint || undefined) : undefined;
+    const cmd = on === undefined ? command : on ? 'off' : 'on';
+
+    coverButton(`frame:${ieee}|pos|${endpoint}`, cmd);
+    // Before any redraw: a match after a miss counts as arrival.
+    const guess = applyOptimistic(ieee, cmd, v, endpoint);
+    if (cmd === 'stop') framesHandleDeviceUpdate(ieee);
+    const res = await window.sendCommand(ieee, cmd, v, endpoint);
     // A transport that reports nothing can't be second-guessed; leave the
     // optimistic value up and let the websocket correct it.
-    if (res && res.success === false) undo();
-    else framesHandleDeviceUpdate(ieee);
+    if (res && res.success === false) {
+        dropSlider(`frame:${ieee}|`);
+        guess.undo();
+    } else guess.keep();
+    framesHandleDeviceUpdate(ieee);
 }
 
 /** Send the picked colour as hue/saturation, the units the command path wants. */
@@ -1456,7 +1265,6 @@ export function frameSetpoint(ieee, delta, endpoint = null) {
  * pixel — so this is what makes the drag feel connected to anything.
  */
 export function frameSliderInput(el, target, unit) {
-    markDragging(el);
     const out = el.parentElement?.querySelector(`[data-slider-value="${target}"]`);
     if (out) out.textContent = `${el.value}${unit}`;
 }
@@ -1465,7 +1273,7 @@ export function frameSliderInput(el, target, unit) {
  * Route a group cell's quick action through POST /api/groups/{id}/control — a
  * different command surface from a device's, with its own unit conventions
  * (raw 0-254 brightness, mired colour temperature, un-inverted position).
- * Members report their new state over the websocket, so no optimistic update.
+ * On/off is shown at once; members report the rest over the websocket.
  * See docs/frames.md.
  */
 export async function frameGroupCommand(groupId, action, value = null) {
@@ -1481,6 +1289,11 @@ export async function frameGroupCommand(groupId, action, value = null) {
         case 'position': body = { position: 100 - Number(value) }; break;
         default: return;
     }
+    if (coverButton(`frame:g${groupId}|pos`, action)) redrawSlider(`frame:g${groupId}|pos`);
+    const members = frame?.groups.flatMap(x => x.cells).find(c => c.is_group && c.group_id === groupId)?.members || [];
+    const settlePower = action === 'toggle' ? guessGroupPower(members, value) : null;
+    const redrawMembers = () => { if (settlePower) members.forEach(framesHandleDeviceUpdate); };
+    redrawMembers();
 
     try {
         const res = await fetch(`/api/groups/${groupId}/control`, {
@@ -1490,8 +1303,15 @@ export async function frameGroupCommand(groupId, action, value = null) {
         });
         const data = await res.json();
         if (data.error) throw new Error(data.error);
+        if (allRefused(data.results)) throw new Error('no device responded');
+        settlePower?.(data.results);
+        redrawMembers();
     } catch (e) {
         window.toast.error('Group command failed: ' + e.message);
+        settlePower?.();
+        redrawMembers();
+        dropSlider(`frame:g${groupId}|`);
+        redrawSlider(`frame:g${groupId}|`);
     }
 }
 
@@ -1593,14 +1413,6 @@ export function initFrames() {
     document.getElementById('framesDelete')?.addEventListener('click', () => deleteCurrentFrame());
     document.getElementById('framesRefresh')?.addEventListener('click', () => loadFrame());
     document.getElementById('framesVisibility')?.addEventListener('click', () => frameToggleVisibilityEdit());
-
-    // Delegated because cells are rebuilt on every state change; the listener
-    // has to outlive the elements it guards.
-    document.addEventListener('pointerdown', e => {
-        if (e.target.matches?.('.cell-slider')) markDragging(e.target);
-    });
-    document.addEventListener('pointerup', endDragging);
-    document.addEventListener('pointercancel', endDragging);
 
     syncSelect();
 }

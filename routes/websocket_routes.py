@@ -47,23 +47,30 @@ class ConnectionManager:
         self._watches.pop(ws, None)
         logger.info(f"WebSocket disconnected. Total connections: {len(self.active_connections)}")
 
-    def handle_message(self, ws: WebSocket, text: str) -> None:
-        """A client message. Only `{"type": "watch", "topic", "on"}` means
-        anything; the rest is ignored, as it always was."""
+    def handle_message(self, ws: WebSocket, text: str) -> Optional[dict]:
+        """A client message, and the reply to send if it has one. `ping` is
+        answered, so a page can tell a dead socket from a quiet one (browsers
+        hide protocol pings); `{"type": "watch", "topic", "on"}` picks feeds;
+        the rest is ignored."""
         try:
             msg = json.loads(text)
         except ValueError:
-            return
-        if not isinstance(msg, dict) or msg.get("type") != "watch":
-            return
+            return None
+        if not isinstance(msg, dict):
+            return None
+        if msg.get("type") == "ping":
+            return {"type": "pong"}
+        if msg.get("type") != "watch":
+            return None
         topic = msg.get("topic")
         if topic not in WATCHABLE or ws not in self.active_connections:
-            return
+            return None
         topics = self._watches.setdefault(ws, set())
         if msg.get("on"):
             topics.add(topic)
         else:
             topics.discard(topic)
+        return None
 
     def watching(self, topic: str) -> bool:
         return any(topic in t for t in self._watches.values())
@@ -230,7 +237,9 @@ def register_websocket_routes(app: FastAPI):
             while True:
                 data = await ws.receive_text()
                 logger.debug(f"WebSocket received: {data}")
-                manager.handle_message(ws, data)
+                reply = manager.handle_message(ws, data)
+                if reply:
+                    await ws.send_text(json.dumps(reply))
         except WebSocketDisconnect:
             manager.disconnect(ws)
         except Exception as e:

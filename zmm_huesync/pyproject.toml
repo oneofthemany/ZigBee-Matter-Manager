@@ -1,0 +1,12 @@
+[build-system]
+requires = ["maturin>=1.5,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "zmm_huesync"
+version = "0.1.0"
+description = "Philips Hue Play HDMI Sync Box controller for ZMM"
+requires-python = ">=3.10"
+
+[tool.maturin]
+features = ["extension-module"]

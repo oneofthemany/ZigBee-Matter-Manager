@@ -14,6 +14,8 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional
 
+from modules.zmm_settings import setup_left
+
 if TYPE_CHECKING:
     from .service import ZigManService
 
@@ -69,6 +71,8 @@ class InterviewSnapshot:
     # Action availability hints for the frontend
     can_retry: bool = False
     can_repair: bool = False         # "Delete and re-pair" only safe when failed
+    # Set-up a sleeping device has not answered yet (zmm_settings.setup_left)
+    setup_left: Optional[dict] = None
 
     def to_dict(self) -> dict:
         return {
@@ -83,6 +87,7 @@ class InterviewSnapshot:
             "missing": self.missing,
             "can_retry": self.can_retry,
             "can_repair": self.can_repair,
+            "setup_left": self.setup_left,
         }
 
 
@@ -292,6 +297,7 @@ class InterviewStatusTracker:
             missing=missing,
             can_retry=can_retry,
             can_repair=can_repair,
+            setup_left=setup_left(ieee),
         )
 
     def get_all_pending(self) -> list[dict]:

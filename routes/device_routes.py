@@ -11,6 +11,8 @@ from models import (
     BanRequest, UnbanRequest, TouchlinkRequest, DiscoverAttributesRequest,
     RetryInterviewRequest, ProbeRequest, IdentityUpdate, DraftSave,
 )
+from modules.auth_middleware import require_scope
+from modules.lock_access import targets_lock
 from modules.zone_device_config import configure_zone_device_reporting, remove_aggressive_reporting
 
 logger = logging.getLogger("routes.device")
@@ -57,12 +59,9 @@ def register_device_routes(app: FastAPI, get_zigbee_service, get_matter_bridge):
                 devices.extend(await camera_entries())
             except Exception as e:
                 logger.warning(f"Camera device-list merge failed: {e}")
-        # Shelly / ESPHome
-        for hub in getattr(app.state, "lan_hubs", []):
-            try:
-                devices.extend(hub.device_entries())
-            except Exception as e:
-                logger.warning(f"{hub.kind} device-list merge failed: {e}")
+        # Shelly / ESPHome / Hue Sync
+        from modules.lan_devices import lan_entries
+        devices.extend(lan_entries(app, getattr(zigbee_service, "device_settings", None)))
         # Nuki bridge locks — provider registered by security_routes
         # (Matter-commissioned locks already arrive via the matter bridge)
         nuki_entries = getattr(app.state, "nuki_device_entries", None)
@@ -248,7 +247,9 @@ def register_device_routes(app: FastAPI, get_zigbee_service, get_matter_bridge):
 
     @app.post("/api/device/command")
     async def send_command(request: CommandRequest, http: Request):
-        """Send a command to a device."""
+        """Send a command to a device. A door lock also needs security:write."""
+        if targets_lock(request.ieee, request.command, get_matter_bridge(), get_zigbee_service()):
+            await require_scope("security:write")(http)
         # So the logbook can say who turned it on (docs/logbook.md).
         try:
             from modules.logbook import get_logbook

@@ -342,12 +342,31 @@ function _layoutInterviewed(snap) {
                 <div class="small">${_escape(snap.advice)}</div>
             </div>
         </div>
+        ${setupLeftHtml(snap.setup_left)}
 
         <h6 class="text-primary border-bottom pb-1 mb-2">Maintenance</h6>
         ${_buttonRow(snap)}
 
         ${_collapsibleDetails(snap)}
     `;
+}
+
+/** Set-up a sleeping device has not answered: retrying by itself, or given up. */
+export function setupLeftHtml(left) {
+    if (!left) return '';
+    const missing = (left.missing || []).map(m => `<li>${_escape(m)}</li>`).join('');
+    const text = left.retrying
+        ? `The device fell asleep during set-up. ZMM finishes it by itself when the device next wakes (${left.tries} of ${left.max_tries} retries used).`
+        : `ZMM retried ${left.tries} times and the device did not answer everything. Wake it (press its button), then press Reconfigure while it is awake.`;
+    return `
+        <div class="alert alert-${left.retrying ? 'info' : 'warning'} py-2 mb-3 d-flex align-items-start" role="status">
+            <i class="fas ${left.retrying ? 'fa-hourglass-half' : 'fa-exclamation-triangle'} me-2 mt-1"></i>
+            <div style="min-width:0; overflow-wrap:anywhere">
+                <strong>Set-up unfinished</strong>
+                <div class="small">${text}</div>
+                ${missing ? `<div class="small mt-1">Not answered yet:</div><ul class="small mb-0 ps-3">${missing}</ul>` : ''}
+            </div>
+        </div>`;
 }
 
 // Layout: STALLED — the important one

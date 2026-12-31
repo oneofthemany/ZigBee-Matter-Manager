@@ -1,8 +1,10 @@
 /* Settings -> APIs -> Speakers: Espressif speakers on USB serial — log, Wi-Fi
    (Improv), info, backup, flash. On the hub through /api/esp-serial; on this
-   computer through Web Serial (log and Wi-Fi only). docs/esp-serial.md. */
+   computer through Web Serial, with esptool-js for the restarting operations
+   (esp-serial-browser.js). docs/esp-serial.md. */
 
 import { escapeHtml } from './utils.js';
+import * as webEsp from './esp-serial-browser.js';
 
 const API = '/api/esp-serial';
 const ESPRESSIF = 0x303a;
@@ -17,10 +19,10 @@ const RESTART_NOTE = `These actions restart the speaker: it drops off Wi-Fi and 
 
 const st = { mode: 'hub', port: null, ports: [], seq: 0, timer: null, browser: null, logLines: [] };
 
-async function api(method, url, body, raw) {
+async function api(method, url, body, raw, headers) {
     const res = await fetch(url, {
         method,
-        headers: raw ? { 'Content-Type': 'application/octet-stream' } : body ? { 'Content-Type': 'application/json' } : undefined,
+        headers: raw ? { 'Content-Type': 'application/octet-stream', ...headers } : body ? { 'Content-Type': 'application/json' } : undefined,
         body: raw || (body ? JSON.stringify(body) : undefined),
     });
     const data = await res.json().catch(() => ({}));
@@ -215,11 +217,25 @@ function renderInfo(v) {
         </tbody></table><div class="small text-muted">Table checksum: ${v.partition_table.md5}</div>` : ''}`;
 }
 
+function renderBrowserInfo(v) {
+    $('esps_device_out').innerHTML = `
+        <table class="table table-sm small mt-2"><tbody>
+            <tr><th>Chip</th><td>${escapeHtml(v.chip.description || v.chip.type)}</td></tr>
+            <tr><th>MAC</th><td>${escapeHtml(v.chip.mac)}</td></tr>
+            <tr><th>Flash</th><td>${escapeHtml(v.flash.detected_size || 'unknown')}</td></tr>
+        </tbody></table>`;
+}
+
+function syncRestartButtons() {
+    const ready = $('esps_ack').checked && (st.mode === 'hub' || !!st.browser);
+    document.querySelectorAll('.esps-restart').forEach(b => { b.disabled = !ready; });
+}
+
 async function renderLibrary() {
     let lib;
     try { lib = await api('GET', `${API}/library`); } catch { return; }
-    const port = st.ports.find(p => p.name === st.port);
-    const mine = lib.backups.filter(b => !port || b.port_key === port.key);
+    const port = st.mode === 'hub' ? st.ports.find(p => p.name === st.port) : st.browser?.speaker;
+    const mine = lib.backups.filter(b => port ? b.port_key === port.key : st.mode === 'hub');
     $('esps_backups').innerHTML = mine.length ? mine.map(b => `<div>${escapeHtml(b.created_at)} · ${escapeHtml(b.mac)} ·
         ${Math.round(b.bytes / 1048576)} MB · <code>${b.sha256.slice(0, 12)}</code>
         <a href="${API}/backups/${encodeURIComponent(b.id)}/download">download</a></div>`).join('')
@@ -236,14 +252,19 @@ async function renderLibrary() {
         try { await api('DELETE', `${API}/images/${encodeURIComponent(b.dataset.id)}`); renderLibrary(); }
         catch (e) { window.toast?.error(e.message); }
     }));
-    const code = port ? (port.serial || port.name).replace(/[^0-9A-Za-z]/g, '').slice(-6).toUpperCase() : '';
-    $('esps_confirm_label').textContent = code ? `Type ${code} to confirm` : 'Type the code to confirm';
+    setConfirmLabel(port?.confirm, !!port?.speaker_name);
     updateFlashButton();
+}
+
+function setConfirmLabel(code, named) {
+    $('esps_confirm_label').textContent = code
+        ? `Type ${named ? 'the speaker\'s name' : 'the end of its MAC'}, ${code}, to confirm` : 'Type the speaker\'s name to confirm';
 }
 
 function updateFlashButton() {
     const src = document.querySelector('.esps-src:checked');
-    $('esps_flash').disabled = st.mode !== 'hub' || !st.port || !src || !$('esps_flash_ack').checked || !$('esps_confirm').value.trim();
+    const speaker = st.mode === 'hub' ? st.port : st.browser?.mac;
+    $('esps_flash').disabled = !speaker || !src || !$('esps_flash_ack').checked || !$('esps_confirm').value.trim();
 }
 
 // ── Browser (Web Serial) ─────────────────────────────────────────────────────
@@ -288,10 +309,12 @@ async function pickBrowserPort() {
         const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: ESPRESSIF }] });
         // open() raises DTR and RTS together, which does not reset; they are never changed after.
         await port.open({ baudRate: 115200 });
-        st.browser = { port, buf: [], waiters: [], text: '', reading: true };
-        readBrowser(st.browser);
+        st.browser = { port, buf: [], waiters: [], text: '', reading: true, mac: null, speaker: null };
+        st.browser.loop = readBrowser(st.browser);
         resetLog();
+        syncRestartButtons();
         renderPorts();
+        renderLibrary();
     } catch (e) { say('esps_connect_msg', e.message); }
 }
 
@@ -316,6 +339,55 @@ async function readBrowser(b) {
         } catch { /* unplugged */ } finally { reader.releaseLock(); }
         if (!b.reading) break;
     }
+}
+
+// esptool-js opens the port itself: hand it over closed, take it back after.
+async function releaseBrowserPort(b) {
+    b.reading = false;
+    try { await b.reader?.cancel(); } catch { /* already gone */ }
+    await b.loop;
+    try { await b.port.close(); } catch { /* already closed */ }
+}
+
+async function reopenBrowserPort(b) {
+    try {
+        await b.port.open({ baudRate: 115200 });
+        b.reading = true;
+        b.buf = [];
+        b.loop = readBrowser(b);
+    } catch (e) { say('esps_connect_msg', `Reconnect the speaker: ${e.message}`); }
+}
+
+async function browserRestart(kind, msgId, acknowledge, extra) {
+    const b = st.browser;
+    if (!acknowledge) { say(msgId, 'Tick "I understand the speaker will restart" first.'); return null; }
+    say(msgId, 'Working… the speaker restarts once.', 'text-muted');
+    const progress = (done, total) => say(msgId, `Working… ${Math.round(100 * done / total)}%`, 'text-muted');
+    let result;
+    await releaseBrowserPort(b);
+    try {
+        const esptool = await import(webEsp.ESPTOOL_URL);
+        const ctx = { esptool, port: b.port, api, mac: b.mac, acknowledge, override: $('esps_override').checked };
+        if (kind === 'info') result = await webEsp.info(ctx);
+        else if (kind === 'backup') result = await webEsp.backup(ctx, progress);
+        else result = await webEsp.flash(ctx, { ...extra, fetchBytes: async url => {
+            const res = await fetch(url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return new Uint8Array(await res.arrayBuffer());
+        } }, progress);
+        b.mac = result.mac || result.chip?.mac || b.mac;
+    } catch (e) {
+        b.mac = e.mac || b.mac;
+        say(msgId, e.message);
+    } finally {
+        await reopenBrowserPort(b);
+    }
+    if (b.mac) b.speaker = await api('GET', `${API}/browser/speakers/${encodeURIComponent(b.mac)}`).catch(() => null);
+    renderLibrary();
+    if (!result) return null;
+    const restart = result.restart || {};
+    say(msgId, restartSummary(restart), restart.booted_from_flash === false ? 'text-danger' : 'text-success');
+    return result;
 }
 
 function browserImprov(packet, want, timeoutMs) {
@@ -374,11 +446,13 @@ function setMode(mode) {
     clearInterval(st.timer);
     resetLog();
     document.querySelectorAll('.esps-hub-only').forEach(el => {
-        el.innerHTML = mode === 'hub' ? '' : `<div class="alert alert-info small">Info, backup and flashing need the
-            speaker plugged into the ZMM hub. From this computer you can read its log and set its Wi-Fi.</div>`;
+        el.innerHTML = mode === 'hub' ? '' : `<div class="alert alert-info small">This computer talks to the speaker
+            directly; ZMM still keeps its backups and the 2-minute rule. Flashing needs a device info or backup
+            run first on this connection, so ZMM knows which speaker it is.</div>`;
     });
+    syncRestartButtons();
     renderPorts();
-    updateFlashButton();
+    renderLibrary();
 }
 
 export function loadEspSerialSection() {
@@ -399,10 +473,19 @@ export function loadEspSerialSection() {
     on('esps_log_clear', 'click', resetLog);
     on('esps_wifi_check', 'click', wifiCheck);
     on('esps_wifi_send', 'click', wifiSend);
-    on('esps_ack', 'change', () => document.querySelectorAll('.esps-restart').forEach(b => { b.disabled = !$('esps_ack').checked || st.mode !== 'hub'; }));
+    on('esps_ack', 'change', syncRestartButtons);
     const flags = () => ({ acknowledge_restart: $('esps_ack').checked, override_cooldown: $('esps_override').checked });
-    on('esps_info', 'click', () => needPort('esps_device_msg') && runJob('info', flags(), 'esps_device_msg', renderInfo));
-    on('esps_backup', 'click', () => needPort('esps_device_msg') && runJob('backup', flags(), 'esps_device_msg'));
+    on('esps_info', 'click', async () => {
+        if (!needPort('esps_device_msg')) return;
+        if (st.mode === 'hub') return runJob('info', flags(), 'esps_device_msg', renderInfo);
+        const r = await browserRestart('info', 'esps_device_msg', $('esps_ack').checked);
+        if (r) renderBrowserInfo(r.value);
+    });
+    on('esps_backup', 'click', () => {
+        if (!needPort('esps_device_msg')) return;
+        if (st.mode === 'hub') return runJob('backup', flags(), 'esps_device_msg');
+        return browserRestart('backup', 'esps_device_msg', $('esps_ack').checked);
+    });
     on('esps_upload', 'change', async ev => {
         const file = ev.target.files[0];
         if (!file) return;
@@ -412,10 +495,12 @@ export function loadEspSerialSection() {
     });
     on('esps_flash_ack', 'change', updateFlashButton);
     on('esps_confirm', 'input', updateFlashButton);
-    on('esps_flash', 'click', () => runJob('flash', {
-        source: document.querySelector('.esps-src:checked')?.value, confirm: $('esps_confirm').value,
-        acknowledge_restart: $('esps_flash_ack').checked, override_cooldown: $('esps_override').checked,
-    }, 'esps_flash_msg'));
+    on('esps_flash', 'click', () => {
+        const source = document.querySelector('.esps-src:checked')?.value, confirm = $('esps_confirm').value;
+        if (st.mode === 'browser') return browserRestart('flash', 'esps_flash_msg', $('esps_flash_ack').checked, { source, confirm });
+        return runJob('flash', { source, confirm, acknowledge_restart: $('esps_flash_ack').checked,
+                                 override_cooldown: $('esps_override').checked }, 'esps_flash_msg');
+    });
     setMode('hub');
     renderLibrary();
 }

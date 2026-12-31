@@ -25,10 +25,14 @@ A named bundle of scopes. Default groups created on first run:
 |-----------|----------------------------------------------------------------|
 | `admins`  | Full control. Has the implicit `admin` super-scope.            |
 | `users`   | Day-to-day household members — can use devices and automations.|
-| `viewers` | Read-only. Can see state, can't change anything.               |
-| `mobile`  | For phone-issued tokens — minimal default scopes.              |
+| `viewers` | Read-only: can't change anything. Its `system:read` includes the raw `config.yaml` and backup downloads, which hold credentials. |
+| `mobile`  | Holds only `presence:read`, which covers every user. A phone needs a scoped token instead ([below](#issuing-tokens-for-the-mobile-app)). |
 
-You can edit these or add your own from Settings → Users.
+You can edit these or add your own from Settings → User Accounts → Admin Auth.
+
+Because a backup contains `auth.yaml` and `secrets.yaml`, treat `system:read`
+as trusted. The default `users` and `viewers` groups both hold it; remove it
+from any group whose members shouldn't have those files.
 
 ### Scopes
 
@@ -46,8 +50,8 @@ Permissions are expressed as dotted strings like `device:write` or
 | `group:write`          | Modify Zigbee groups.                                    |
 | `matter:read`          | View Matter nodes.                                       |
 | `matter:write`         | Commission / remove / control Matter devices.            |
-| `system:read`          | System status, telemetry, logs.                          |
-| `system:write`         | Restart services, edit config, run upgrades.             |
+| `system:read`          | System status, telemetry, logs, raw config, backup downloads. |
+| `system:write`         | Restart services, edit config, restore backups. Upgrades need `admin`. |
 | `heating:read`         | View heating and AC state, schedules, zones.             |
 | `heating:write`        | Change target temperatures, schedules, modes.            |
 | `media:read`           | View players, queues, libraries.                         |
@@ -59,7 +63,8 @@ Permissions are expressed as dotted strings like `device:write` or
 | `camera:read`          | Watch camera streams and snapshots.                      |
 | `camera:write`         | Reserved; camera setup is admin.                         |
 | `vision:enrol`         | See and change who face recognition knows.               |
-| `presence:read`        | Read presence-user state.                                |
+| `presence:read`        | Read **every** presence user's state.                    |
+| `presence:read:<id>`   | Read **only** the named user's state (mobile-app token). |
 | `presence:write`       | Update **any** user's presence.                          |
 | `presence:write:<id>`  | Update **only** the named user's presence (mobile-app token). |
 
@@ -69,6 +74,23 @@ Wildcards work at any segment: `device:*` matches all device permissions,
 `security:*` is deliberately not part of `device:*`. Unlocking a door is not
 the same capability as switching a lamp, and a token should be able to hold
 one without the other.
+
+The device window sends its commands to `POST /api/device/command`. That needs
+`device:write` for every device, and `security:write` as well when the device is
+a lock: any Nuki lock, a Matter lock, or a Zigbee device with the Door Lock
+cluster. Locking needs it as much as unlocking. Without it the window shows the
+lock's state with its buttons disabled. A child lock on a valve or plug is an
+ordinary setting and needs only `device:write`.
+
+Nothing is granted automatically: an account or token that has `device:write`
+but not `security:write` can't work the locks until an admin adds it. The
+default `users` group has both.
+
+**Rules are not covered.** The hub runs automations itself, so someone with
+`automation:write` can make or run a rule that unlocks a door without holding
+`security:write`. Don't give `automation:write` to anyone, or any token, you
+wouldn't trust with the lock. Commands from Home Assistant over MQTT carry no
+ZMM account, so no permission here applies to them.
 
 `camera:*` is its own grant for the same reason, and more so: live video of the
 inside of the house. The default `users` group has `camera:read`, `viewers`
@@ -94,8 +116,14 @@ Routes whose table entry is `@authenticated` are self-service endpoints that
 resolve the caller themselves; **they are the gate**, so a new route added
 under one of those prefixes without its own check is open to any principal.
 
-The floor plan (`/api/floor-plan`) is the one place a single write needs two
-scopes. The table passes any signed-in caller, and the route splits the save into
+**Scopes do not cover the live WebSocket.** `/ws` checks that the caller is
+signed in (and `network:lan_only`), then sends every connected client the same
+stream: device state, logs, presence for all users, and chat messages. Any
+valid token can open it, however narrow its scopes. Camera streams are separate
+and do check `camera:read`.
+
+Two writes can need two scopes. A command to a door lock is one (above); the
+floor plan (`/api/floor-plan`) is the other. For the floor plan, the table passes any signed-in caller, and the route splits the save into
 structure (`device:write`) and heating (`heating:write`). See
 [docs/floor-plan.md](floor-plan.md) § Who may change what.
 
@@ -112,7 +140,8 @@ non-admin can be refused, and the refusal names the remedy:
 [auth] alice denied POST /api/heating/zones: needs heating:write
 ```
 
-Grant that scope to the user or their group in Settings → Users. A global
+Grant that scope to the user or their group in Settings → User Accounts →
+Admin Auth. A global
 "stop enforcing" flag would buy nothing that granting a scope does not, while
 leaving the hub silently unauthorised if anyone forgot to put it back.
 
@@ -148,6 +177,12 @@ subset of that user's scopes, has an optional expiry, and an optional
 device-id label so you can revoke a stolen phone without affecting the
 other devices the user owns.
 
+**A token can't manage credentials.** Creating, listing and revoking tokens,
+and replacing MFA recovery codes, need a browser sign-in; a token gets a 403,
+even an admin's. So a lost narrow token can't be turned into a stronger one, and
+a script can't issue tokens. Still prefer ordinary accounts to an admin's for
+tokens.
+
 Token plaintext is shown ONCE at issue time. Copy it immediately — ZMM
 only stores its SHA-256 hash, so a forgotten token can't be recovered;
 you'd need to revoke it and issue a new one.
@@ -156,80 +191,61 @@ you'd need to revoke it and issue a new one.
 
 `auth_recover.py` runs inside the container and never over the network. It
 needs write access to `data/auth.yaml`, which is already root-equivalent, so
-it grants nothing the shell running it does not already have. Every action
+it grants nothing the shell running it does not already have. Every change
 logs at `WARNING`.
 
 ```bash
-podman exec -it zigbee-matter-manager python3 /app/auth_recover.py list
-podman exec -it zigbee-matter-manager python3 /app/auth_recover.py reset-password <user>
-podman exec -it zigbee-matter-manager python3 /app/auth_recover.py disable-mfa <user>
-podman exec -it zigbee-matter-manager python3 /app/auth_recover.py make-admin <user>
-podman exec -it zigbee-matter-manager python3 /app/auth_recover.py create-admin rescue
+sudo podman exec -it zigbee-matter-manager python3 /app/auth_recover.py list
+sudo podman exec -it zigbee-matter-manager python3 /app/auth_recover.py reset-password <user>
+sudo podman exec -it zigbee-matter-manager python3 /app/auth_recover.py disable-mfa <user>
+sudo podman exec -it zigbee-matter-manager python3 /app/auth_recover.py make-admin <user>
+sudo podman exec -it zigbee-matter-manager python3 /app/auth_recover.py create-admin rescue
+sudo systemctl restart zigbee-matter-manager
 ```
 
+The restart is required after any change: the running app holds accounts in
+memory and would write its own copy back over yours.
+
 `reset-password` and `create-admin` generate a password and print it once.
-Delete a rescue account once you are back in.
+`reset-password` and `make-admin` also re-enable a disabled account. Delete a rescue account once you are back in.
 
 The lockout this exists for is a lost TOTP device with the recovery codes
 gone. Scope enforcement cannot lock an admin out — see above.
 
 ## First run
 
-On first boot, ZMM creates an `admin` user with a random password and
-prints it to the logs at `WARNING` level. To find it:
-
-```bash
-podman logs zigbee-matter-manager 2>&1 | grep -A3 "FIRST-RUN AUTH"
-```
-
-or
-
-```bash
-tail -n 100 -f /opt/.zigbee-matter-manager/logs/zigbee.log | grep -A3 "FIRST-RUN AUTH"
-```
-
-You'll see:
-
-```
-======================================================================
-FIRST-RUN AUTH BOOTSTRAP
-  Admin username: admin
-  Admin password: 8sKr-X3yG2qN
-  Change it via Settings → Users as soon as possible.
-======================================================================
-```
-
-Log in with those credentials, then go to **Settings → Users** and:
-1. Edit `admin` and set a password you'll remember.
-2. Create a personal account for yourself in the `admins` group.
-3. Disable the `admin` account (or leave it for break-glass).
+On first boot, ZMM creates the default groups and no users. Open
+`https://<hub-ip>:8000` from a device on the same network: the setup wizard
+runs, and its last step creates the first admin account with the username and
+password you choose. The wizard only answers on the LAN, and only while no
+admin exists.
 
 ## Adding household members
 
 For each person:
 
-1. Settings → Users → **New User**.
+1. Settings → User Accounts → Admin Auth → Users → **New User**.
 2. Username (e.g. `alice`), password, and add them to `users` (not `admins`).
 3. They can now log in to the UI on their own devices.
 
 ## Issuing tokens for the mobile app
 
 Each phone gets its own scoped token. Because the only thing the companion
-app needs to do is report **its owner's** location, give it the narrowest
-possible scope.
+app needs to do is report **its owner's** location and read their home
+position, give it the narrowest possible scopes.
 
-1. Settings → Users → Tokens tab → **Issue Token**.
-2. Pick the user (e.g. `user`).
-3. Label: e.g. "User's Pixel 8".
+1. Settings → User Accounts → Admin Auth → Tokens → **Issue Token**.
+2. Pick the user (e.g. `alex`).
+3. Label: e.g. "Alex's phone".
 4. Device ID (optional but recommended): a stable identifier from the
    phone — the companion app shows this in its settings screen.
 5. **Don't tick any built-in scope checkboxes.**
-6. In the "custom scope" field, enter exactly:
+6. In the custom scopes field, enter both, separated by a comma:
    ```
-   presence:write:user
+   presence:read:alex, presence:write:alex
    ```
-   (replacing `user` with the user_id of the presence user this phone
-   should report for — see [presence_users.md](presence_users.md)).
+   (replacing `alex` with the user_id of the presence user this phone
+   should report for — see [the app's guide](../android/README.md)).
 7. Optional expiry: 365 days is reasonable; the token can be revoked
    anytime regardless.
 8. Click Issue. The plaintext token appears once — copy it into the
@@ -241,13 +257,13 @@ next request.
 
 ## Changing passwords
 
-**Your own** — Settings → My Account → Change Password. You must enter your
+**Your own** — Settings → User Accounts → My Account → Change Password. You must enter your
 current password, then the new one twice. `PATCH /api/auth/users/<you>` with
 `{"password": ..., "current_password": ...}`; a wrong current password is a
 403, a missing one a 400.
 
-**Someone else's (admin)** — Settings → Users → edit the user → set Password
-and Confirm password, then Save. `PATCH /api/auth/users/<them>` with
+**Someone else's (admin)** — Settings → User Accounts → Admin Auth → Users →
+edit the user → set Password and Confirm password, then Save. `PATCH /api/auth/users/<them>` with
 `{"password": ...}`. No current password is required: an admin resetting an
 account they don't own has none to give. Admins editing their *own* account
 in that screen still have to confirm, same as anywhere else.
@@ -262,8 +278,8 @@ Either way:
   land on the login page. The person who made the change keeps their own
   session: they get a fresh cookie in the response.
 - Issued **API tokens are not affected**. A token is a separate credential
-  with its own lifecycle — revoke those from Settings → Users → Tokens. If
-  you are resetting a password because an account was compromised, revoke
+  with its own lifecycle — revoke those from Settings → User Accounts →
+  Admin Auth → Tokens. If you are resetting a password because an account was compromised, revoke
   the user's tokens too.
 - The change is logged at WARNING with who changed whose password and
   whether it was a self-service change or an admin reset.
@@ -274,7 +290,7 @@ their own.
 
 ## Self-service
 
-Non-admin users see a stripped-down Settings → Tokens screen where they
+Non-admin users see a stripped-down version of the same screens, where they
 can:
 - Change their own password (current password required).
 - Issue tokens for themselves (within the scope of their groups).
@@ -308,26 +324,26 @@ back to `enforce=True` once you're confident.
 - **No JWT, OIDC, or OAuth** is used. Tokens are static until revoked
   or expired. This is appropriate for a home gateway; it would not be
   appropriate for a multi-tenant SaaS.
-- **TLS** is your responsibility. The session cookie is set with
-  `httponly` and `samesite=lax` but **not** `secure` because ZMM may
-  be deployed over plain HTTP on a LAN. If you expose ZMM beyond your
-  LAN, enable HTTPS in the existing web SSL settings — without it,
-  bearer tokens and cookies are visible to anyone on the wire.
+- **TLS** is always on, with a self-signed certificate made on first boot
+  ([security.md](security.md#self-signed-certificate-bootstrap)). The session
+  cookie is `httponly` and `samesite=lax`, and `secure` on any HTTPS request.
+  To reach ZMM from outside your LAN, use a tunnel
+  ([remote_access.md](remote_access.md)).
 
 ## Backup & restore
 
 `auth.yaml` is included in ZMM backups by default. Restoring a backup
-restores users, groups, and tokens — but invalidates all session cookies
-since the file's inode changes. Existing bearer tokens continue to work.
+restores users, groups, and tokens. Existing bearer tokens continue to work.
 The restored file is owner-only (`0600`), as the app writes it.
+
 ## Model
 
 | Concept | Meaning |
 | --- | --- |
 | **User** | A human identity: a username, optionally a password (for browser login), zero or more group memberships, and zero or more issued API tokens. |
 | **Group** | A named bag of scopes. Users inherit the union of scopes from every group they belong to, plus any directly assigned scopes on the user. |
-| **Token** | An opaque bearer token (32 bytes, base64url) belonging to one user. Has a label ("Sean's Pixel"), optional expiry, an optional scope subset narrower than the owning user, and an optional free-form `device_id` (e.g. an Android `Settings.Secure.ANDROID_ID`) for revocation UX. |
-| **Scope** | A dotted string like `presence:write:sean` or `device:*`. Wildcards match any segment at that position. |
+| **Token** | An opaque bearer token (32 bytes, base64url) belonging to one user. Has a label ("Alex's phone"), optional expiry, an optional scope subset narrower than the owning user, and an optional free-form `device_id` (e.g. an Android `Settings.Secure.ANDROID_ID`) for revocation UX. |
+| **Scope** | A dotted string like `presence:write:alex` or `device:*`. Wildcards match any segment at that position. |
 
 `network:lan_only` is a special scope: principals holding it may only act from
 the LAN. It is checked by exact membership, never wildcard- or admin-implied, so
@@ -354,9 +370,9 @@ spoof presence, and a stolen device token can be revoked individually.
 `data/auth.yaml` is the single source of truth. Atomic writes via temp-file
 rename; loaded once at start, mutations save eagerly.
 
-If the file does not exist at start, an `admin` user is created with a random
-password printed to the logs **once**, changeable via the UI. This avoids
-hardcoded defaults.
+If the file does not exist at start, it is created with the default groups and
+no users; the setup wizard creates the first admin
+(`POST /api/setup/create-admin`). This avoids hardcoded defaults.
 
 ## Login flow
 
@@ -382,7 +398,7 @@ Self-service, while already logged in:
 | `POST /api/auth/mfa/enrol/start` | returns secret + `otpauth` URI |
 | `POST /api/auth/mfa/enrol/finish` | confirm with TOTP, returns recovery codes |
 | `POST /api/auth/mfa/disable` | self-disable (re-prompts for password) |
-| `POST /api/auth/mfa/recovery-codes/regenerate` | new set, invalidates the old |
+| `POST /api/auth/mfa/recovery-codes/regenerate` | new set, invalidates the old (browser sign-in only) |
 | `GET /api/auth/mfa/status` | state for the current user |
 
 Admin:
@@ -418,11 +434,10 @@ Both bearer tokens and session cookies are supported because the browser UI uses
 the cookie (set on `/api/auth/login`) while the Android app, curl, MQTT and
 anything else programmatic uses bearer tokens.
 
-Cookies are signed with HMAC-SHA256 using a secret derived from the auth file's
-mtime and inode. That is enough to prevent forgery without a separate
-secret-management story, and the secret rotates automatically when the file is
-replaced — so restoring auth from a backup invalidates all sessions, which is
-the desired behaviour.
+Cookies are signed with HMAC-SHA256 using a random secret in
+`data/session_secret.bin`, made on first boot and never rotated by itself, so
+rewriting `auth.yaml` doesn't sign anyone out. Delete the file and restart to
+end every session.
 
 Per-user scopes matter for the companion phone: `presence:read` means *every*
 user's location, so handing it to a phone would let a stolen device token track

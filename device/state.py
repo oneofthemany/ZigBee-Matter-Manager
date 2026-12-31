@@ -104,6 +104,16 @@ class DeviceStateManagerMixin:
             self._available = True
             self.service.handle_device_update(self, {})
 
+    # When a temperature last arrived, repeats included; 0 until one does. The
+    # heating controller ages valves by it (heating-controller.md, "Quiet valves").
+    temperature_reported_at: float = 0.0
+
+    def note_temperature(self, data: Dict[str, Any]) -> None:
+        """Record a live report. Never call it with cached or republished state."""
+        if any(data.get(k) is not None
+               for k in ('local_temperature', 'current_temperature', 'temperature')):
+            self.temperature_reported_at = time.time()
+
     def update_state(self, data: Dict[str, Any], qos: Optional[int] = None, endpoint_id: Optional[int] = None):
         """Update device state and notify the service."""
         if hasattr(self, 'capabilities') and hasattr(self.capabilities, 'filter_state_update'):
@@ -132,6 +142,7 @@ class DeviceStateManagerMixin:
                 if v is not None and v != 0 and v != 0x8000:
                     data['temperature'] = v
                     break
+        self.note_temperature(data)
 
         changed = {}
         duplicates_detected = []
@@ -146,7 +157,8 @@ class DeviceStateManagerMixin:
                 if len(self._attribute_sources[k]) > 1:
                     if k in self._preferred_endpoints:
                         if endpoint_id != self._preferred_endpoints[k]: continue
-                    if isinstance(v, (int, float)) and v == 0:
+                    # An OFF is not an outlier zero, though False == 0.
+                    if isinstance(v, (int, float)) and not isinstance(v, bool) and v == 0:
                         has_better = any(eid != endpoint_id for eid in self._attribute_sources[k])
                         if has_better:
                             duplicates_detected.append({"attribute": k, "value": v, "endpoint": endpoint_id, "reason": "outlier_zero"})

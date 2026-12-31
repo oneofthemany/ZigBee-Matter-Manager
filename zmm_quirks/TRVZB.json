@@ -113,9 +113,77 @@
         "min": -1,
         "max": -0.2,
         "step": 0.2
+      },
+      {
+        "id": "smart_temperature_control",
+        "label": "Smart temperature control",
+        "type": "uint8",
+        "ep": 1,
+        "cluster": "0xFC11",
+        "attr": "0x6017",
+        "description": "The valve adjusts its own opening. While this is on, the valve opening limit and temperature accuracy settings do not apply.",
+        "values": {
+          "0": "Off",
+          "2": "On"
+        }
+      },
+      {
+        "id": "screen_orientation",
+        "label": "Screen orientation",
+        "type": "uint8",
+        "ep": 1,
+        "cluster": "0xFC11",
+        "attr": "0x0021",
+        "description": "Which way up the display is drawn.",
+        "values": {
+          "0": "Flipped",
+          "2": "Standard"
+        }
+      },
+      {
+        "id": "temporary_mode",
+        "label": "Temporary mode",
+        "type": "uint8",
+        "ep": 1,
+        "cluster": "0xFC11",
+        "attr": "0x6014",
+        "read_only": true,
+        "description": "Runs only while the duration is above 0. Boost opens the valve for maximum heat; timer holds the timer target. Not set from ZMM, as it would work against the heating control.",
+        "values": {
+          "0": "Boost",
+          "1": "Timer"
+        }
+      },
+      {
+        "id": "temporary_mode_duration",
+        "label": "Temporary mode duration",
+        "type": "uint32",
+        "ep": 1,
+        "cluster": "0xFC11",
+        "attr": "0x6015",
+        "read_only": true,
+        "description": "0 when no temporary mode is set.",
+        "scale": 60,
+        "unit": "minutes"
+      },
+      {
+        "id": "timer_target_temperature",
+        "label": "Timer target temperature",
+        "type": "int16",
+        "ep": 1,
+        "cluster": "0xFC11",
+        "attr": "0x6016",
+        "read_only": true,
+        "description": "What the valve holds in timer mode.",
+        "scale": 100,
+        "unit": "°C"
       }
     ],
     "evidence": {
+      "sources": [
+        "https://github.com/Koenkk/zigbee-herdsman-converters/blob/master/src/devices/sonoff.ts",
+        "https://github.com/zigpy/zha-device-handlers/blob/dev/zhaquirks/sonoff/trvzb.py"
+      ],
       "probes": [
         "18690afffe44a791_20261012_104820"
       ],

@@ -15,7 +15,7 @@ firewall.
 
 ## Option 1 — Managed Cloudflare Tunnel (recommended)
 
-Configured entirely from the UI: **Settings → Security → Remote Access**.
+Configured entirely from the UI: **Settings → Remote Access**.
 
 ### Prerequisites
 
@@ -66,9 +66,10 @@ Configured entirely from the UI: **Settings → Security → Remote Access**.
 2. On the connector install page, copy the long token from the shown
    command (`cloudflared service install eyJh...` — the `eyJh...` part).
 3. Add a **Public Hostname**: e.g. `zmm.example.com`, service
-   `HTTP://localhost:8000` (match your `web.port`; use HTTPS if you
-   enabled ZMM's SSL).
-4. In ZMM: **Settings → Security → Remote Access**:
+   `HTTPS://localhost:8000` (match your `web.port`), and turn on
+   **No TLS Verify** for it. ZMM serves HTTPS with a self-signed
+   certificate, which cloudflared refuses otherwise.
+4. In ZMM: **Settings → Remote Access**:
    - Mode: *Cloudflare Tunnel*
    - Paste the token, enter the public hostname
    - Toggle *Enable remote access*, then **Save & Apply**
@@ -99,8 +100,8 @@ the most secure option — ZMM never touches the public internet:
 
 1. Install [Tailscale](https://tailscale.com/download) on the ZMM host
    and on each user's device; invite the users to your tailnet.
-2. Users browse to `http://<zmm-tailscale-ip>:8000` (or use MagicDNS:
-   `http://zmm:8000`).
+2. Users browse to `https://<zmm-tailscale-ip>:8000` (or use MagicDNS:
+   `https://zmm:8000`) and accept the self-signed certificate.
 
 No ZMM configuration is needed: Tailscale addresses fall in
 `100.64.0.0/10`, which ZMM's defaults classify as LAN — so even
@@ -155,6 +156,8 @@ model):
 - **Exits immediately / restart loop** — almost always a bad or revoked
   token. Re-copy it from the dashboard. Check `logs/zigbee.log` for
   `[cloudflared]` lines.
+- **502, or `x509: certificate signed by unknown authority` in the log** —
+  **No TLS Verify** is off for the hostname in the Cloudflare dashboard.
 - **Tunnel runs but the hostname 404s** — the Public Hostname in the
   Cloudflare dashboard doesn't point at the right local port; it must
   match ZMM's `web.port`.
@@ -173,7 +176,7 @@ forwarding — the tunnel dials **out**, so NAT and CGNAT do not matter.
 
 - **token** (recommended for permanent use). The user creates a tunnel in the
   Cloudflare Zero Trust dashboard, points its public hostname at
-  `http://localhost:<web.port>`, and pastes the connector token here. The token
+  `https://localhost:<web.port>`, and pastes the connector token here. The token
   is passed via the `TUNNEL_TOKEN` environment variable, never on the command
   line — argv is world-readable in `/proc`.
 - **quick** (testing only). `cloudflared tunnel --url …` gives an ephemeral
@@ -182,7 +185,7 @@ forwarding — the tunnel dials **out**, so NAT and CGNAT do not matter.
   it clearly as a trial mode.
 
 Settings persist in `data/remote_access.yaml`, mode 0600 since it holds the
-tunnel token, managed through Settings → Security → Remote Access.
+tunnel token, managed through Settings → Remote Access.
 
 When the tunnel starts, `cloudflare_tunnel_enabled` is flipped on the live
 `NetworkResolver`, so `CF-Connecting-IP` from the local cloudflared is trusted

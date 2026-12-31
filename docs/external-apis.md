@@ -1,6 +1,6 @@
 # External APIs
 
-Everything under **Settings → APIs** in one place: what each integration
+Everything under **Settings → API** in one place: what each integration
 talks to, what it needs from you, where its secrets live, and where to read
 more. Integrations with a deep design document link to it; Blueair and
 HomeKit are documented in full here.
@@ -19,7 +19,7 @@ There are two save paths:
 - **The main Save** writes the structured config (Weather, the media engine,
   Energy, Security). Media changes take effect after a service restart.
 - **The tab's own buttons** are used where a secret or a pairing is involved
-  (Blueair, HomeKit, Air Con, Fuel). Those never travel with the main Save,
+  (Blueair, HomeKit, Hue Sync, Air Con, Fuel). Those never travel with the main Save,
   and their changes apply immediately.
 
 | Tab | Talks to | Local or cloud | Needs from you | Secrets live in | Deep doc |
@@ -36,6 +36,7 @@ There are two save paths:
 | Blueair | Blueair cloud (AWS) | cloud | Blueair app email and password | `config/secrets.yaml` → `blueair` | [below](#blueair) |
 | Shelly | Shelly local API (Gen1 REST, Gen2+ RPC) | local | the device password, if one is set | `config/secrets.yaml` → `shelly` | [wifi-devices.md](wifi-devices.md) |
 | ESPHome | ESPHome native API | local | the device's API encryption key | `config/secrets.yaml` → `esphome` | [wifi-devices.md](wifi-devices.md) |
+| Hue Sync | Philips Hue Play HDMI Sync Box | local | holding the button on the box once | `config/secrets.yaml` → `huesync` | [hue-sync.md](hue-sync.md) |
 | HomeKit | HomeKit TVs (e.g. Sky Glass) | local | the code the TV shows when pairing | `data/homekit_pairings.json` | [below](#homekit) |
 | Fuel | per-country price feeds; UK Fuel Finder | cloud | region; UK: Fuel Finder client id/secret | `config/secrets.yaml` | [journeys.md](journeys.md) |
 | Security | Nuki bridge, Nuki/Yale over Matter | local | bridge host and token | `config.yaml` → `security` | [security.md](security.md) |
@@ -44,7 +45,7 @@ There are two save paths:
 `config/secrets.yaml.example` documents every key, and environment variables
 override that file where noted.
 
-Devices from Air Con, Blueair, HomeKit, Shelly, ESPHome and the Nuki bridge appear in the main
+Devices from Air Con, Blueair, HomeKit, Shelly, ESPHome, Hue Sync and the Nuki bridge appear in the main
 **Devices** list next to Zigbee and Matter devices. **Manage** on one opens
 that integration's own control modal.
 
@@ -123,7 +124,7 @@ A HomeKit accessory belongs to one home. To pair it with ZMM it must be
 app, remove it there first. Once ZMM has paired it, the Home app cannot add it
 until ZMM unpairs.
 
-1. Settings → APIs → **HomeKit** → enable.
+1. Settings → API → **HomeKit** → enable.
 2. **Scan network.** TVs on the same network are listed as *Pair*, *Paired
    here* or *Paired elsewhere*.
 3. **Pair.** The TV shows an 8-digit code.

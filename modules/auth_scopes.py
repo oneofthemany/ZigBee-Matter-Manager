@@ -49,10 +49,11 @@ PATH_SCOPES: List[Tuple[str, Dict[str, str]]] = [
     # Recordings: watching is camera:read; deleting and the space limit are admin.
     ("/api/recordings",        {"GET": "camera:read", "*": "admin"}),
 
-    # Shelly / ESPHome setup; using the devices is /api/device/* (device:*).
+    # Shelly / ESPHome / Hue Sync setup; using the devices is /api/device/* (device:*).
     ("/api/logbook",           {"GET": "system:read", "*": "admin"}),
     ("/api/shelly",            {"*": "admin"}),
     ("/api/esphome",           {"*": "admin"}),
+    ("/api/huesync",           {"*": "admin"}),
     # Restarts and reflashes hardware; backups hold Wi-Fi credentials.
     ("/api/esp-serial",        {"*": "admin"}),
     ("/api/wiki",              {"*": AUTHENTICATED}),

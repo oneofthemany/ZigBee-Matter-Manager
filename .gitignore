@@ -11,6 +11,7 @@ __pycache__/
 # Rust build artifacts (wheels are built in the container image)
 zmm_telemetry/target/
 zmm_eq/target/
+zmm_huesync/target/
 
 # Databases & their sidecars — runtime/test data, never source (any location).
 # Covers telemetry.duckdb, octopus.duckdb, test_*.duckdb, ad-hoc test DBs, plus
@@ -38,6 +39,7 @@ zmm_eq/target/
 /CLAUDE.md
 /tests/floor_plan/logs/zigbee_debug.log
 /data/presence_state.json
+/data/rescue_refused.json
 /tests/logs/zigbee_debug.log
 /tests/devices/logs/zigbee_debug.log
 /tests/power/logs/zigbee_debug.log
@@ -51,3 +53,5 @@ zmm_eq/target/
 /.codegraph/.gitignore
 /.codegraph/
 /docs/plans/
+/.atlas/.gitignore
+/.atlas/.gitignore

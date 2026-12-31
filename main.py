@@ -1039,17 +1039,37 @@ async def lifespan(app: FastAPI):
         await backup_scheduler.start()
         app.state.backup_scheduler = backup_scheduler
 
-        # Shelly and ESPHome on their local APIs. See docs/wifi-devices.md.
+        # Shelly, ESPHome and Hue Sync on their local APIs. See docs/wifi-devices.md.
         from modules.shelly import ShellyHub, set_shelly_hub
         from modules.esphome import ESPHomeHub, set_esphome_hub
+        from modules.huesync import HueSyncHub, set_huesync_hub
         lan_hubs = []
-        for hub_cls, setter in ((ShellyHub, set_shelly_hub), (ESPHomeHub, set_esphome_hub)):
+        for hub_cls, setter in ((ShellyHub, set_shelly_hub), (ESPHomeHub, set_esphome_hub),
+                                (HueSyncHub, set_huesync_hub)):
             hub = hub_cls(broadcast=broadcast_event, evaluate=zigbee_service.automation.evaluate)
             zigbee_service.automation.add_device_getter(hub.automation_devices)
             setter(hub)
             await hub.start()
             lan_hubs.append(hub)
         app.state.lan_hubs = lan_hubs
+
+        # Before the bridge, whose TV sync makes these wait.
+        from modules.hue_presets import HuePresets, set_hue_presets
+        from modules.light_shows import Library
+        light_library = Library()               # before the presets, which may play one of its colour sets
+        hue_presets = HuePresets(get_zigbee_service)
+        set_hue_presets(hue_presets)
+        await hue_presets.open()
+        from modules.hue_music import HueMusic, ZoneSound, set_hue_music
+        hue_music = HueMusic(get_zigbee_service, ZoneSound(lambda: getattr(media_service, "cast_sync", None)), library=light_library)
+        set_hue_music(hue_music)
+        await hue_music.open()
+
+        # In the Hue bridge's place for the TV strip. See docs/hue-sync.md.
+        from modules.hue_bridge import HueBridge, set_hue_bridge
+        hue_bridge = HueBridge(get_zigbee_service)
+        set_hue_bridge(hue_bridge)
+        await hue_bridge.start()
 
         # Journeys: its own DuckDB file and worker thread — DuckDB is
         # single-writer per file, so journeys never share a database.
@@ -1214,7 +1234,7 @@ async def lifespan(app: FastAPI):
     heating_controller.stop()
     heating_anomaly_watcher.stop()
     from modules.telemetry_db import close as close_telemetry_db
-    close_telemetry_db()
+    await asyncio.to_thread(close_telemetry_db)
     virtual_provider = getattr(app.state, "virtual_provider", None)
     if virtual_provider:
         await virtual_provider.stop()
@@ -1260,6 +1280,14 @@ async def lifespan(app: FastAPI):
     from modules.messages_store import get_message_store as _gms
     if _gms() is not None:
         await _gms().stop()
+
+    # Before the radio stops: it puts the strip back.
+    if get_hue_bridge() is not None:
+        await get_hue_bridge().close()
+    if get_hue_music() is not None:
+        await get_hue_music().close()
+    if get_hue_presets() is not None:
+        await get_hue_presets().close()
 
     # 2. services
     if zigbee_service.multipan and zigbee_service.multipan.is_running:
@@ -1498,8 +1526,21 @@ register_logbook_routes(app)
 from routes.lan_device_routes import register_lan_device_routes
 from modules.shelly import get_shelly_hub
 from modules.esphome import get_esphome_hub
+from modules.huesync import get_huesync_hub
 register_lan_device_routes(app, "shelly", get_shelly_hub)
 register_lan_device_routes(app, "esphome", get_esphome_hub)
+from routes.hue_stream_routes import register_hue_stream_routes
+register_hue_stream_routes(app, get_zigbee_service)
+from routes.hue_bridge_routes import register_hue_bridge_routes
+from modules.hue_bridge import get_hue_bridge
+register_hue_bridge_routes(app, get_hue_bridge)
+from routes.hue_preset_routes import register_hue_preset_routes
+from modules.hue_presets import get_hue_presets
+register_hue_preset_routes(app, get_hue_presets)
+from routes.hue_music_routes import register_hue_music_routes
+from modules.hue_music import get_hue_music
+register_hue_music_routes(app, get_hue_music)
+register_lan_device_routes(app, "huesync", get_huesync_hub, switchable=True)
 from routes.esp_serial_routes import register_esp_serial_routes
 from modules.esp_serial import EspSerialManager, get_esp_serial_manager, set_esp_serial_manager
 # zigbee.port is read on every use, so the radio is never offered after a config change.

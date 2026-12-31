@@ -29,7 +29,7 @@ or didn't fire, what they did, and what that changed in turn.
   Zigbee attribute updates, joins and leaves were already log lines; the
   logbook adds lines for rule firings and command results, and for changes on
   devices the Zigbee path doesn't cover — workers (so house mode), the alarm,
-  presence, cameras, Matter, Nuki, Shelly and ESPHome.
+  presence, cameras, Matter, Nuki, Shelly, ESPHome and Hue Sync.
 - **Chains.** Every rule evaluation runs in a *chain* — one id for a device
   change and everything the engine does about it. It is a ContextVar, so the
   sequence a rule starts inherits it, and an evaluation started from inside one

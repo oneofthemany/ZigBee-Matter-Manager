@@ -1463,11 +1463,22 @@ function _initStepSelects(steps, path) {
 
 // SELECT HELPERS
 
+/** The values a command takes, offered under its value box by name. */
+function _offerValues(sid,sel) {
+    const box=document.querySelector(`.s-val[data-sid="${sid}"]`);if(!box)return;
+    const id=`s-vals-${sid}`;
+    let list=document.getElementById(id);
+    if(!list){list=document.createElement('datalist');list.id=id;box.after(list);box.setAttribute('list',id);}
+    list.innerHTML=JSON.parse(sel.options[sel.selectedIndex]?.dataset.opts||'[]')
+        .map(v=>`<option value="${esc(v.value??v)}">${esc(v.label??v)}</option>`).join('');
+}
+
 function _popCmds(sid,cmds,selCmd,selEp) {
     const sel=document.querySelector(`.s-cmd[data-sid="${sid}"]`);if(!sel)return;
     sel.innerHTML='<option value="">Cmd...</option>';
-    (cmds||[]).forEach(c=>{const o=document.createElement('option');o.value=c.command;o.dataset.ep=c.endpoint_id||'';o.textContent=`${c.label||c.command}${c.endpoint_id?' (EP'+c.endpoint_id+')':''}`;if(selCmd===c.command&&(!selEp||selEp==c.endpoint_id))o.selected=true;sel.appendChild(o);});
-    sel.onchange=()=>{const o=sel.options[sel.selectedIndex];const ep=document.querySelector(`.s-ep[data-sid="${sid}"]`);if(ep&&o)ep.value=o.dataset.ep||'';};
+    (cmds||[]).forEach(c=>{const o=document.createElement('option');o.value=c.command;o.dataset.ep=c.endpoint_id||'';o.dataset.opts=JSON.stringify(c.options||[]);o.textContent=`${c.label||c.command}${c.endpoint_id?' (EP'+c.endpoint_id+')':''}`;if(selCmd===c.command&&(!selEp||selEp==c.endpoint_id))o.selected=true;sel.appendChild(o);});
+    sel.onchange=()=>{const o=sel.options[sel.selectedIndex];const ep=document.querySelector(`.s-ep[data-sid="${sid}"]`);if(ep&&o)ep.value=o.dataset.ep||'';_offerValues(sid,sel);};
+    _offerValues(sid,sel);
     if(selEp){const ep=document.querySelector(`.s-ep[data-sid="${sid}"]`);if(ep)ep.value=selEp;}
 }
 

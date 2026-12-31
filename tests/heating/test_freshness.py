@@ -58,6 +58,8 @@ def run() -> Checker:
         _thresholds(c)
         _health(c, ages)
         _paths(c, ages)
+        _valves(c, ages)
+        _noted(c)
     finally:
         (dp.profile_for_device, hc._last_temperature_ts, hc._query_last_report_age,
          hc._is_flatlined, hc._device_settings_getter) = saved
@@ -140,12 +142,29 @@ def _health(c, ages):
     c.check("a3: change-only mode is a config warning, not critical",
             h["level"] == "warning" and h["warnings"] and not h["reasons"], h)
     devices[SENSOR].state["temp_reporting_mode"] = 3
-    ages[TRV] = 20 * 60
     ages[SENSOR] = 10 * 60
-    h = hc._check_room_health(room(), devices, decision("trv"), True, raw)
-    c.check("a TRV without metadata keeps the 15-min rule", h["level"] == "critical"
-            and any(r.startswith(f"TRV {TRV}") for r in h["reasons"]), h)
-    ages.pop(TRV)
+    hc._query_last_report_age = lambda *a: None   # only needs to be set; the age comes from the stub
+
+    def valve(age, **kw):
+        ages.pop(TRV, None)
+        if age is not None:
+            ages[TRV] = age
+        h = hc._check_room_health(room(**kw), devices, decision("trv"), True, raw)
+        return h["level"], [r for r in h["reasons"] if r.startswith(f"TRV {TRV}")]
+
+    r = valve(5 * 3600)
+    c.check("a valve with no known interval is healthy for the 6 h lookback", r == ("ok", []), r)
+    r = valve(6 * 3600 + 60)
+    c.check("and named once past it", r[0] == "critical" and len(r[1]) == 1, r)
+    r = valve(None)
+    c.check("it is still named once its last report is out of the lookback",
+            r[0] == "critical" and len(r[1]) == 1, r)
+    r = valve(31 * 60, freshness_threshold_minutes=30)
+    c.check("a room's own limit wins for valves too", r[0] == "critical" and len(r[1]) == 1, r)
+    devices[TRV].temperature_reported_at = time.time() - 48 * 3600
+    r = valve(None)
+    c.check("a valve silent for days is named with its age",
+            r[0] == "critical" and "2880 min ago" in r[1][0], r)
 
 
 def _paths(c, ages):
@@ -183,6 +202,118 @@ def _paths(c, ages):
     asyncio.run(ctrl._push_external_temps_once())
     c.check("past the threshold: nothing is pushed",
             not any(x[1] == "external_temp" for x in sent), sent)
+
+
+def _valves(c, ages):
+    c.section("a quiet valve doesn't steer the room")
+    from datetime import datetime
+    ages.clear()
+    now = time.time()
+    other = "tt:00:00:00:00:00:00:03"
+    change_only = dp.normalise_profile(json.loads(json.dumps(FP300)))
+
+    def evaluate(*valves, **kw):
+        """valves: (profile, temperature, seconds since the hub heard one, or None)."""
+        devices, trvs = {}, []
+        for ieee, (profile, temp, age) in zip((TRV, other), valves):
+            d = dev(ieee, profile, local_temperature=temp, occupied_heating_setpoint=20.0,
+                    temp_reporting_mode=1)
+            if age is not None:
+                d.temperature_reported_at = now - age
+            devices[ieee] = d
+            trvs.append({"ieee": ieee})
+        r = {"id": "kitchen", "name": "Kitchen", "target_temp": 20.0, "trvs": trvs, **kw}
+        cfg = {"enabled": True, "controller": {"enabled": True, "dry_run": True}, "circuits": [
+            {"id": "down", "name": "Down", "receiver_ieee": RX, "rooms": [r]}]}
+        ctrl = hc.HeatingController(cfg, lambda: devices, None)
+        ctrl._overshoot = {}
+        ctrl._heat_latch["kitchen"] = True
+        return ctrl._evaluate_room(ctrl.circuits[0]["rooms"][0], devices, datetime.now())
+
+    def seen(d):
+        return d.status, d.current_temp, d.calling_for_heat
+
+    unknown, cold = ("unknown", None, False), ("cold", 17.0, True)
+    d = evaluate((None, 17.0, 48 * 3600))
+    c.check("a valve dead for two days: room unknown, no heat, even mid-call", seen(d) == unknown, seen(d))
+    c.check("and the page names it", d.health["level"] == "critical"
+            and any(TRV in r for r in d.health["reasons"]), d.health)
+    d = evaluate((TRV_PROFILE, 17.0, 64 * 60))
+    c.check("a 30-min valve is used up to its own limit", seen(d) == cold, seen(d))
+    d = evaluate((TRV_PROFILE, 17.0, 66 * 60))
+    c.check("and not past it", seen(d) == unknown, seen(d))
+    d = evaluate((None, 17.0, 3600))
+    c.check("no known interval: used an hour after its report", seen(d) == cold, seen(d))
+    d = evaluate((None, 17.0, 6 * 3600 + 60))
+    c.check("and not past 6 hours", seen(d) == unknown, seen(d))
+    d = evaluate((change_only, 17.0, 5 * 3600))
+    c.check("a change-only valve is used within 6 hours", seen(d) == cold, seen(d))
+    d = evaluate((None, 15.0, 48 * 3600), (None, 19.8, 60))
+    c.check("a dead valve is left out of the mean of the others",
+            seen(d) == ("cold", 19.8, True) or seen(d) == ("ontarget", 19.8, False), seen(d))
+
+    d = evaluate((None, 17.0, None))
+    c.check("after a restart with nothing on record: unknown", seen(d) == unknown, seen(d))
+    ages[TRV] = 600
+    d = evaluate((None, 17.0, None))
+    c.check("after a restart the database's time is used", seen(d) == cold, seen(d))
+    ages[TRV] = 60
+    d = evaluate((TRV_PROFILE, 17.0, 2 * 3600))
+    c.check("the hub's own note outranks a fresher database copy", seen(d) == unknown, seen(d))
+    ages.clear()
+    d = evaluate((TRV_PROFILE, 17.0, 5))
+    c.check("a valve just heard is used though the database knows nothing", seen(d) == cold, seen(d))
+
+
+def _noted(c):
+    c.section("what counts as a report")
+    from core.lifecycle import DeviceLifecycleMixin
+    from device.state import DeviceStateManagerMixin
+    import modules.device_profiles_apply as apply
+
+    class Service(DeviceLifecycleMixin):
+        def __init__(self):
+            self.state_cache = {}
+
+        def _schedule_save(self):
+            pass
+
+    class Dev(DeviceStateManagerMixin):
+        def __init__(self):
+            self.ieee, self.state, self.service = TRV, {}, Service()
+            self.manufacturer = self.model = None
+            self._attribute_sources, self._preferred_endpoints = {}, {}
+            self._available, self._pending_configure = True, False
+            self._awake_proof_received = True
+            # Runs the profile transform without raw cluster keys.
+            self._profile_live_transform = True
+
+    saved = apply.derived_changes
+    extras = {}
+    apply.derived_changes = lambda d, changed: dict(extras)
+
+    def noted(act):
+        d = Dev()
+        d.state["local_temperature"] = 20.0
+
+        async def go():
+            act(d)
+            for t in asyncio.all_tasks() - {asyncio.current_task()}:
+                t.cancel()
+        asyncio.run(go())
+        return time.time() - d.temperature_reported_at < 60
+
+    try:
+        c.check("a repeated value is a report", noted(lambda d: d.update_state({"local_temperature": 20.0})))
+        c.check("another reading isn't", not noted(lambda d: d.update_state({"battery": 80})))
+        c.check("nor is a pushed room temperature",
+                not noted(lambda d: d.update_state({"external_temperature": 19.0})))
+        extras["local_temperature"] = 20.5
+        c.check("a reading a profile derives is", noted(lambda d: d.update_state({"attr_fcc0_0001": 5})))
+        c.check("republishing cached state isn't", not noted(
+            lambda d: d.service.handle_device_update(d, d.state, full_state=d.state, qos=1)))
+    finally:
+        apply.derived_changes = saved
 
 
 if __name__ == "__main__":

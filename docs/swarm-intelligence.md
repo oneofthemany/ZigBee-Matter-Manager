@@ -147,7 +147,7 @@ onto a capability by the worker's type:
 |---|---|---|
 | boolean | `worker_flag` | `turned_on`/`turned_off`, `is_on`/`is_off`, `turn_on`/`turn_off`/`toggle` |
 | mode | `worker_mode` | one offer per option, keyed by it: `worker_mode:became:night`, `worker_mode:is:away`, `worker_mode:is_not:home`, `worker_mode:set:home` |
-| timer | `worker_timer` | `started` (THEN while it runs, ELSE when it runs out), `running`/`idle`, `start`/`extend` (`timer_s`)/`cancel` |
+| timer | `worker_timer` | `started` (THEN while it runs, ELSE when it runs out), `finished`, `running`/`idle`, `start`/`extend` (`timer_s`)/`cancel` |
 | counter | `worker_counter` | `reached` (`counter_limit`), `at_least`/`below`, `increment`/`reset` |
 | marker | `worker_marker` | `overdue` (`overdue_min`), `recent`, `ever_marked`, `mark`/`reset` |
 | number | `worker_number` | a **value**: a live `{"ref": …}` a command step carries instead of a literal |
@@ -268,9 +268,20 @@ reachability of every actuator so this cannot recur.
 `DEVICE_CLASS_RULES` is ordered on the same principle: identity capabilities
 first (only a person has `person`, and the weather must outrank the temperature
 it reports), then unambiguous hardware, then sensing that cannot be faked,
-*then* the switchable classes. A plug outranks a light, because a metering
-socket often advertises a level cluster it does not use while a dimmable bulb
-almost never reports power.
+*then* the switchable classes.
+
+#### Which devices are lights
+
+ZMM already decides whether each device is a light or a switch
+([endpoint-classification.md](endpoint-classification.md)), and `switchable_kind`
+takes that answer. Clusters can't replace it: a socket may dim its indicator LED,
+and a bulb may meter its energy. Only a device whose stack says neither is judged
+by its capabilities, and there a plug outranks a light.
+
+A suggestion about lights accepts `light` and `color_light` only. ZMM can't tell
+what a wall switch or relay feeds, so those are left to **Or wire it to
+something** and the rule builder. Sockets have suggestions of their own, such as
+festive plugs, the extractor and cutting power on a leak.
 
 `tests/swarm/test_real_house.py` pins all of it to a live household's device
 shapes — including the awkward ones — so this class of nonsense cannot come
@@ -279,9 +290,9 @@ back.
 ### Guards
 
 - An action is only offered for a command in `AutomationEngine.VALID_COMMANDS`
-  *and* present on the device. The Nuki's `unlatch` and `lock_n_go` are real
-  commands the engine cannot dispatch, so they never become offers — a rule that
-  validates and then does nothing is worse than no rule.
+  *and* present on the device — a rule that validates and then does nothing is
+  worse than no rule. The Nuki's `unlatch` is offered as `lock:unlatch`, "open
+  Front Door Lock". `lock_n_go` has no offer, but the rule builder can send it.
 - Boolean offers are rewritten into the device's own vocabulary: a rule
   comparing `state == True` against a device reporting `"ON"` never matches.
 - Contact polarity is resolved per device, because it is genuinely
@@ -358,7 +369,7 @@ Confidence bands at ≥7 (high) and ≥4 (medium).
 Two details carry most of the quality:
 
 - **Affinity outweighs proximity.** Weighting them equally let "battery low →
-  message Charlie" tie with "presence → hallway light".
+  message Sam" tie with "presence → hallway light".
 - **Device class contributes tags.** `on_off` is generic switching on a plug and
   lighting on a bulb; the capability alone cannot know which. Without
   `DEVICE_CLASS_TAGS`, "set brightness" outranked "turn on" on a light, because
@@ -396,15 +407,15 @@ Given a hallway holding a radar (presence + lux), a dimmable light and a door
 contact, plus a Nuki lock and two presence users, the top-ranked wirings are:
 
 ```
-Radar Sensor - Hallway — 60 possible wirings
+Radar Sensor - Hallway — 65 possible wirings
   [high] When someone is detected in Hallway, turn on Light - Hallway
   [high] When Hallway gets dark, turn on Light - Hallway
   [high] When Hallway becomes empty, turn off Light - Hallway
 
-Sean — 36 possible wirings
-  [high] When Sean arrives home, unlock Front Door Lock
-  [high] When Sean leaves home, lock Front Door Lock
-  [high] When Sean arrives home, turn on Light - Hallway
+Alex — 39 possible wirings
+  [high] When Alex arrives home, open Front Door Lock
+  [high] When Alex arrives home, unlock Front Door Lock
+  [high] When Alex leaves home, lock Front Door Lock
 ```
 
 None of those combinations is written down anywhere. They fall out of the
@@ -416,7 +427,7 @@ vocabulary, the room index and the ranking.
 
     python3 tests/swarm/run_all.py
 
-602 checks across eight modules. See `tests/swarm/README.md`. The fake network exists so the ranking assertions
+See `tests/swarm/README.md` for what each module covers. The fake network exists so the ranking assertions
 mean something: the tests check that the pairing a person would choose by hand
 is the one that comes out on top, without that pairing appearing in the source.
 
@@ -478,7 +489,7 @@ When somebody is due home within the warm-up time and the house is below 18.0,
     set Lounge TRV to 21.0
 
 When the house rises above 24.0 and it is cooler outside than in,
-    message Sean
+    message Alex
 ```
 
 `preheat_now_for_arrival` compares each away person's travel time against the
@@ -541,9 +552,9 @@ presence, maintenance and convenience, in files by theme:
 
 | File | What it holds |
 |---|---|
-| `core.json` | The originals: presence lights, leak and smoke alerts, door reminders, battery and offline alerts |
-| `climate.json` | Heating, cooling and air quality |
-| `signalling.json` | Coloured-light notifications and offers |
+| `core.json` | The originals: presence lights, arriving and leaving, humidity and CO₂, leak and smoke alerts, door reminders, battery and offline alerts |
+| `climate.json` | Heating and cooling, lights as daylight fades, the cheap electricity rate |
+| `signalling.json` | Coloured-light notifications, and warmer light on arrival |
 | `whole_house.json` | Patterns that gather many devices into one rule — every window in a room, every alarm, every light |
 | `reactive.json` | Trends, holds and reminders — a shower starting, a room cooling fast, something running for hours, a leak until it is dry |
 | `routines.json` | The hub — a restart, seasons, quiet hours |
@@ -565,7 +576,9 @@ matched; `window_open_pause_heating` is retired that way in favour of
     "dark":  {"role": "condition", "offer": "illuminance:is_dark",
               "optional": true, "prefer": "same_device", "prefer_slot": "trig"},
     "light": {"role": "action",    "offer": "on_off:turn_on",
-              "device_class": ["light", "color_light", "switch", "plug"]}
+              "device_class": ["light", "color_light"]},
+    "off":   {"role": "action",    "offer": "on_off:turn_off",
+              "optional": true, "prefer": "same_device", "prefer_slot": "light"}
   },
   "emits": {
     "name": "{room} light on presence",
@@ -800,10 +813,12 @@ exists — because two ways to build a rule is one too many — and adds a brows
 surface for the suggestions that flow cannot reach, as a third sub-tab of
 Automations alongside Rules and Workers.
 
-**Add Rule** no longer opens a blank form. It opens the chooser:
+**Add Rule** in a device's window, or **New Rule** on the Rules sub-tab once a
+device is picked, does not open a blank form. It opens the chooser:
 
 ```
 Add Rule  (device already chosen)
+  ├── Describe it in your own words — the plain-English parser
   ├── Ready-made — stigmergy suggestions for this device, one tap
   ├── Or wire it to something — ranked pairings, plain English
   └── Start from scratch — the blank form, as before
@@ -900,7 +915,7 @@ in the room knows. The `offer` step exists for that.
 ```json
 {
   "type": "offer",
-  "to_user": "sean",
+  "to_user": "alex",
   "message": "It is warmer inside than out. Cool the house down?",
   "expires_in": 3600,
   "accept_steps": [
@@ -909,8 +924,8 @@ in the room knows. The `offer` step exists for that.
 }
 ```
 
-It sends a message like the `request` step, tagged `automation_offer` so a
-client renders it with Accept and Decline rather than as text. **The action is
+It sends a message like the `request` step, tagged `automation_offer`, and the
+Automations page asks the question with **Yes** and **No**. **The action is
 held in the engine, never in the message** — what runs on acceptance is what the
 rule said, not what came back over the wire. Accepting runs `accept_steps`
 through the same `_run_sequence()` every other sequence uses.
@@ -957,12 +972,12 @@ The shipped `ac_offer_when_cooler_outside` produces:
 
 ```
 When the house rises above 24.0 and it is cooler outside than in,
-    ask Sean first, and only then turn on the Lounge Plug
+    ask Alex first, and only then turn on the Lounge Plug
 ```
 
 ### In the builder
 
-`Ask` sits alongside `Msg` in the step palette. Its accept branch is a nested
+**Ask first** sits beside **Message** under **Add step**. Its accept branch is a nested
 sequence like an `if_then_else` arm, so anything the builder can express can run
 on acceptance — including a delay, a gate, or another branch.
 
@@ -1050,12 +1065,12 @@ swarm works but is blind to part of the house, `info` is context.
 | Code | Level | Means |
 |---|---|---|
 | `pattern_load_failed` | error | A pattern is invalid and is not being offered at all |
-| `no_patterns` | error | Nothing loaded — check `data/stigmergy/` |
+| `no_patterns` | error | Nothing loaded — check `modules/swarm/patterns/` |
 | `no_devices` | error | The engine has not started, or its registry is empty |
 | `suggestions_rejected` | error | Candidates withheld at compile or validate — a defect in a pattern, not the network |
 | `rules_unsignable` | error | An existing rule could not be read for dedupe, so suggestions may be re-offered |
 | `no_rooms` | warning | No chambers defined, so every room-scoped pattern is unmatchable |
-| `devices_unplaced` | warning | In no room, so room-scoped patterns cannot pair them |
+| `devices_unplaced` | warning, or error when no device has a room | In no room, so room-scoped patterns cannot pair them |
 | `devices_without_capabilities` | warning | Resolved to nothing — usually an unfinished interview or missing profile |
 | `capabilities_unproven` | warning | A device declared a capability and reports nothing backing it. Dropped so it cannot mis-describe the device, but reported with both lists side by side. |
 | `capabilities_silent` | warning | A capability resolved but produced no offer, so it counts as present yet blocks every pattern needing it |
@@ -1063,6 +1078,10 @@ swarm works but is blind to part of the house, `info` is context.
 | `patterns_unmatched` | info | Matched nothing, with the blocking slot named |
 | `rooms_empty` | info | A chamber holds no devices, with the subsystem that defined it named |
 | `capabilities_absent` | info | Not present on any device, so patterns needing them cannot match |
+| `patterns_loaded` | info | How many patterns loaded |
+| `rules_disabled` | info | Rules that are switched off; their suggestions come back marked `disabled` |
+| `all_suggestions_active` | info | Everything the swarm can suggest is already built |
+| `warming_up` | info | The report was taken before the network settled |
 
 Three findings sound alike and mean different things; confusing them wastes an
 afternoon.
@@ -1172,9 +1191,9 @@ All read-only except `apply`. Rule creation goes through the engine's
 | `GET /api/swarm/stigmergy/{id}` | One pattern |
 | `POST /api/swarm/stigmergy/reload` | Re-read the pattern directories |
 | `POST /api/swarm/validate` | Check a pattern without saving it |
-| `GET /api/swarm/suggestions` | Suggestions. `room`, `category`, `status`, `include_trace` |
+| `GET /api/swarm/suggestions` | Suggestions. `room`, `category`, `status`, `device`, `include_trace` |
 | `GET /api/swarm/suggestions/{id}` | One suggestion, with the rule it would create |
-| `POST /api/swarm/suggestions/{id}/apply` | Create it. Body: `{params, name, exclude}` |
+| `POST /api/swarm/suggestions/{id}/apply` | Create it. Body: `{params, name, exclude, groups}` |
 | `GET /api/swarm/coverage` | Which devices take part in a rule |
 | `GET /api/swarm/diagnostics` | Triage report |
 | `GET /api/swarm/explain/{pattern_id}` | Why a pattern matched, per scope |

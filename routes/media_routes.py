@@ -690,9 +690,13 @@ def register_media_routes(app: FastAPI, get_media_service):
             return {"success": False, "error": "Media service not enabled"}
         # The one endpoint that creates an account: linking is what makes one.
         acct = _acct(svc, principal, create=True)
-        link = await acct.login_start() if acct else None
-        if not link:
-            return {"success": False, "error": "Tidal unavailable (not installed/enabled)"}
+        if acct is None:
+            return {"success": False, "error": "Tidal is not enabled"}
+        from modules.media.sources.tidal import TidalLoginError
+        try:
+            link = await acct.login_start()
+        except TidalLoginError as e:
+            return {"success": False, "error": str(e)}
         return {"success": True, "link": link}
 
     @app.post("/api/media/tidal/logout")

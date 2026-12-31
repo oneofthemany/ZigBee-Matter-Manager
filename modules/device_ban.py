@@ -6,7 +6,7 @@ import logging
 import json
 import os
 import asyncio
-from typing import Set, Optional
+from typing import Callable, List, Optional, Set
 
 logger = logging.getLogger("device_ban")
 
@@ -25,6 +25,7 @@ class DeviceBanManager:
             )
         self.storage_path = storage_path
         self._banned: Set[str] = set()
+        self._rules: List[Callable[[str], bool]] = []
         self._load()
 
     def _normalize_ieee(self, ieee: str) -> str:
@@ -61,9 +62,16 @@ class DeviceBanManager:
         except Exception as e:
             logger.error(f"Failed to save banned list: {e}")
 
+    def add_rule(self, rule: Callable[[str], bool]) -> None:
+        """A rule that refuses a device for now, without putting it on the list
+        (mesh-health.md §6). Adding the same rule again changes nothing."""
+        if rule not in self._rules:
+            self._rules.append(rule)
+
     def is_banned(self, ieee: str) -> bool:
-        """Check if an IEEE address is banned."""
-        return self._normalize_ieee(ieee) in self._banned
+        """On the ban list, or refused by a rule."""
+        ieee = self._normalize_ieee(ieee)
+        return ieee in self._banned or any(rule(ieee) for rule in self._rules)
 
     def ban(self, ieee: str, reason: Optional[str] = None) -> bool:
         """Add an IEEE address to the ban list."""

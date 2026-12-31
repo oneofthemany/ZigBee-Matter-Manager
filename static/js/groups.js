@@ -6,6 +6,12 @@
 import { state } from './state.js';
 import { confirmDialog } from './dialogs.js';
 import { escapeHtml, jsArg } from './utils.js';
+import { show } from './device-readings.js';
+import {
+    CT_MAX_K, CT_MIN_K, CT_REST_K, allRefused, groupColor, groupIsOn, groupKelvin, groupLevel, guessGroupPower,
+    hexToHS, hsToHex,
+} from './group-readings.js';
+import { dropSlider, holdSlider, onSliderSettled, sliderAttrs, sliderValue } from './slider-hold.js';
 import { ensureChambers, getChambers, chamberName } from './chambers.js';
 
 const log = zmmLog('groups');
@@ -626,132 +632,152 @@ window.openGroupControl = async function(groupId) {
     }
 }
 
+const sliderKey = (groupId, kind) => `grp:${groupId}:${kind}`;
+const membersOf = groupId => groupsState.allGroups.find(g => g.id === groupId)?.members || [];
+
+/** The window's sliders, in the units and ranges of the device window's. */
+const GROUP_SLIDERS = {
+    bri: { label: 'Brightness', min: 0, max: 100, rest: 0, unit: '%', tolerance: 2,
+        read: m => groupLevel(m, 'brightness'),
+        command: v => ({ brightness: Math.round((v / 100) * 254) }) },
+    ct: { label: 'Colour temperature', min: CT_MIN_K, max: CT_MAX_K, rest: CT_REST_K, unit: 'K', tolerance: 100,
+        ends: ['Warm', 'Cool'], css: 'background: linear-gradient(to right, #ffae00, #ffead1, #fff, #d1eaff, #99ccff);',
+        read: groupKelvin,
+        command: v => ({ color_temp: Math.round(1000000 / v) }) },
+    sat: { label: 'Saturation', min: 0, max: 100, rest: 100, unit: '%', tolerance: 2,
+        read: m => groupColor(m)?.s },
+    // Shown as 100 = open; a group command goes out as Zigbee's 100 = closed.
+    pos: { label: 'Position', min: 0, max: 100, rest: 50, unit: '%', tolerance: 2, ends: ['Closed (0%)', 'Open (100%)'],
+        read: m => groupLevel(m, 'position'),
+        command: v => ({ position: 100 - v }) },
+};
+
+function groupSliderHtml(group, kind) {
+    const c = GROUP_SLIDERS[kind];
+    const key = sliderKey(group.id, kind);
+    const shown = sliderValue(key, c.read(group.members));
+    return `
+        <div data-group-slider="${kind}">
+            <label class="form-label small text-muted mb-0" for="groupSlider_${kind}">${c.label}:
+                <span data-group-value>${show(shown, c.unit)}</span></label>
+            <input type="range" class="form-range" id="groupSlider_${kind}" min="${c.min}" max="${c.max}"
+                   value="${shown ?? c.rest}" ${sliderAttrs(key, c.tolerance)} ${c.css ? `style="${c.css}"` : ''}
+                   oninput="this.parentElement.querySelector('[data-group-value]').textContent = this.value + '${c.unit}'"
+                   onchange="window.groupSliderSend(${group.id}, '${kind}', this.value)">
+            ${c.ends ? `<div class="d-flex justify-content-between small text-muted"><span>${c.ends[0]}</span><span>${c.ends[1]}</span></div>` : ''}
+        </div>`;
+}
+
+window.groupSliderSend = (groupId, kind, value) => (kind === 'sat'
+    ? window.sendGroupColor(groupId, null, value)
+    : window.controlGroup(groupId, GROUP_SLIDERS[kind].command(Number(value))));
+
 /**
- * Render group controls (Comprehensive)
+ * Bring the open window up to date in place: a redraw would take a button away
+ * under a finger and close the colour picker.
  */
+function showGroupValues() {
+    const group = groupsState.currentGroup;
+    const panel = document.getElementById('groupControlPanel');
+    if (!group || !panel) return;
+    for (const row of panel.querySelectorAll('[data-group-slider]')) {
+        const kind = row.dataset.groupSlider;
+        const { read, rest, unit } = GROUP_SLIDERS[kind];
+        const shown = sliderValue(sliderKey(group.id, kind), read(group.members));
+        const input = row.querySelector('input');
+        if (Number(input.value) !== (shown ?? rest)) input.value = shown ?? rest;
+        row.querySelector('[data-group-value]').textContent = show(shown, unit);
+    }
+    const on = groupIsOn(group.members);
+    // .active, not .btn-success: the theme draws that one as a quiet outline.
+    panel.querySelector('[data-group-on]')?.classList.toggle('active', on === true);
+    panel.querySelector('[data-group-off]')?.classList.toggle('active', on === false);
+    const power = panel.querySelector('[data-group-power]');
+    if (power) power.textContent = show(on === undefined ? undefined : on ? 'On' : 'Off');
+
+    const picker = document.getElementById(`groupColorPicker_${group.id}`);
+    const color = groupColor(group.members);
+    if (picker && color && document.activeElement !== picker) {
+        const h = sliderValue(sliderKey(group.id, 'hue'), color.h);
+        picker.dataset.hue = h;     // a pale colour's hex no longer says its hue
+        picker.value = hsToHex(h, sliderValue(sliderKey(group.id, 'sat'), color.s));
+    }
+}
+
+onSliderSettled('grp:', showGroupValues);
+window.addEventListener('zmm-device-updated', e => {
+    if (groupsState.currentGroup?.members?.includes(e.detail?.ieee)) showGroupValues();
+});
+
 function renderGroupControls(group) {
     const panel = document.getElementById('groupControlPanel');
     if (!panel) return;
 
-    let html = '';
     const caps = group.capabilities || [];
+    const card = body => `<div class="card mb-3"><div class="card-body p-2">${body}</div></div>`;
+    let html = '';
 
-    // LIGHTS: On/Off
     if (caps.includes('on_off')) {
-        html += `
-            <div class="card mb-3">
-                <div class="card-body p-2">
-                    <label class="form-label small fw-bold">Power</label>
-                    <div class="btn-group w-100">
-                        <button class="btn btn-outline-success" onclick="controlGroup(${group.id}, {state: 'ON'})">ON</button>
-                        <button class="btn btn-outline-danger" onclick="controlGroup(${group.id}, {state: 'OFF'})">OFF</button>
-                    </div>
-                </div>
-            </div>
-        `;
+        html += card(`
+            <div class="form-label small fw-bold">Power: <span data-group-power></span></div>
+            <div class="btn-group w-100">
+                <button type="button" data-group-on class="btn btn-outline-success" onclick="controlGroup(${group.id}, {state: 'ON'})">ON</button>
+                <button type="button" data-group-off class="btn btn-outline-danger" onclick="controlGroup(${group.id}, {state: 'OFF'})">OFF</button>
+            </div>`);
     }
 
-    // LIGHTS: Brightness
-    if (caps.includes('brightness')) {
-        html += `
-            <div class="card mb-3">
-                <div class="card-body p-2">
-                    <label class="form-label small fw-bold">Brightness</label>
-                    <input type="range" class="form-range" min="0" max="254" value="127"
-                           onchange="controlGroup(${group.id}, {brightness: this.value})">
+    if (caps.includes('brightness')) html += card(groupSliderHtml(group, 'bri'));
+
+    const ct = caps.includes('color_temp'), color = caps.includes('color_xy');
+    if (ct || color) {
+        const both = ct && color;
+        const mode = (id, value, text, checked) => `
+            <input type="radio" class="btn-check" name="groupColorMode_${group.id}" id="${id}_${group.id}"
+                   ${checked} onchange="showGroupColorMode(${group.id}, '${value}')">
+            <label class="btn btn-outline-secondary btn-sm" for="${id}_${group.id}">${text}</label>`;
+        html += card(`
+            ${both ? `<div class="form-label small fw-bold">Color Mode</div>
+            <div class="btn-group w-100 mb-2" role="group">
+                ${mode('groupColorModeTemp', 'temp', 'Temperature', 'checked')}${mode('groupColorModeColor', 'color', 'Color', '')}
+            </div>` : ''}
+            ${ct ? `<div id="groupColorTempPanel_${group.id}">${groupSliderHtml(group, 'ct')}</div>` : ''}
+            ${color ? `<div id="groupColorPickerPanel_${group.id}" ${both ? 'style="display:none"' : ''}>
+                <div class="d-flex gap-2 align-items-center">
+                    <input type="color" class="form-control form-control-color" id="groupColorPicker_${group.id}"
+                           value="#ffffff" aria-label="Colour" onchange="sendGroupColor(${group.id}, this.value)">
+                    <div class="flex-grow-1">${groupSliderHtml(group, 'sat')}</div>
                 </div>
-            </div>
-        `;
+            </div>` : ''}`);
     }
 
-    // LIGHTS: Color Mode (combined Temp + Color)
-    if (caps.includes('color_temp') || caps.includes('color_xy')) {
-        const hasBothModes = caps.includes('color_temp') && caps.includes('color_xy');
-
-        html += `
-            <div class="card mb-3">
-                <div class="card-body p-2">`;
-
-        // Mode toggle only if BOTH modes supported
-        if (hasBothModes) {
-            html += `
-                    <label class="form-label small fw-bold">Color Mode</label>
-                    <div class="btn-group w-100 mb-2" role="group">
-                        <input type="radio" class="btn-check" name="groupColorMode_${group.id}" id="groupColorModeTemp_${group.id}"
-                               checked onchange="showGroupColorMode(${group.id}, 'temp')">
-                        <label class="btn btn-outline-secondary btn-sm" for="groupColorModeTemp_${group.id}">Temperature</label>
-                        <input type="radio" class="btn-check" name="groupColorMode_${group.id}" id="groupColorModeColor_${group.id}"
-                               onchange="showGroupColorMode(${group.id}, 'color')">
-                        <label class="btn btn-outline-secondary btn-sm" for="groupColorModeColor_${group.id}">Color</label>
-                    </div>`;
-        }
-
-        // Color Temperature panel
-        if (caps.includes('color_temp')) {
-            html += `
-                    <div id="groupColorTempPanel_${group.id}">
-                        <label class="form-label small text-muted">Color Temperature</label>
-                        <div class="d-flex justify-content-between small text-muted">
-                            <span>Cool</span><span>Warm</span>
-                        </div>
-                        <input type="range" class="form-range" min="153" max="500" value="250"
-                               style="background: linear-gradient(to right, #99ccff, #fff, #ffae00);"
-                               onchange="controlGroup(${group.id}, {color_temp: this.value})">
-                    </div>`;
-        }
-
-        // Color Picker panel (hidden by default when both modes exist)
-        if (caps.includes('color_xy')) {
-            const hideColor = hasBothModes ? 'style="display:none"' : '';
-            html += `
-                    <div id="groupColorPickerPanel_${group.id}" ${hideColor}>
-                        <label class="form-label small text-muted">Color</label>
-                        <div class="d-flex gap-2 align-items-center">
-                            <input type="color" class="form-control form-control-color" id="groupColorPicker_${group.id}"
-                                   value="#ff6b6b"
-                                   onchange="sendGroupColor(${group.id}, this.value)">
-                            <div class="flex-grow-1">
-                                <label class="form-label small text-muted mb-0">Saturation</label>
-                                <input type="range" class="form-range" min="0" max="100" value="100" id="groupSatSlider_${group.id}"
-                                       onchange="sendGroupColor(${group.id}, null, this.value)">
-                            </div>
-                        </div>
-                    </div>`;
-        }
-
-        html += `
-                </div>
-            </div>
-        `;
-    }
-
-    // COVERS: Position & Buttons
     if (caps.includes('position')) {
-        html += `
-            <div class="card mb-3">
-                <div class="card-body p-2">
-                    <label class="form-label small fw-bold">Cover Control</label>
-                    <div class="btn-group w-100 mb-2">
-                        <button class="btn btn-outline-primary" onclick="controlGroup(${group.id}, {cover_state: 'OPEN'})"><i class="fas fa-arrow-up"></i> Open</button>
-                        <button class="btn btn-outline-secondary" onclick="controlGroup(${group.id}, {cover_state: 'STOP'})"><i class="fas fa-stop"></i> Stop</button>
-                        <button class="btn btn-outline-primary" onclick="controlGroup(${group.id}, {cover_state: 'CLOSE'})"><i class="fas fa-arrow-down"></i> Close</button>
-                    </div>
-                    <label class="form-label small">Position</label>
-                    <input type="range" class="form-range" min="0" max="100" value="50"
-                           onchange="controlGroup(${group.id}, {position: this.value})">
-                </div>
+        html += card(`
+            <div class="form-label small fw-bold">Cover Control</div>
+            <div class="btn-group w-100 mb-2">
+                <button type="button" class="btn btn-outline-primary" onclick="controlGroup(${group.id}, {cover_state: 'OPEN'})"><i class="fas fa-arrow-up"></i> Open</button>
+                <button type="button" class="btn btn-outline-secondary" onclick="controlGroup(${group.id}, {cover_state: 'STOP'})"><i class="fas fa-stop"></i> Stop</button>
+                <button type="button" class="btn btn-outline-primary" onclick="controlGroup(${group.id}, {cover_state: 'CLOSE'})"><i class="fas fa-arrow-down"></i> Close</button>
             </div>
-        `;
+            ${groupSliderHtml(group, 'pos')}`);
     }
 
-    if (!html) html = '<p class="text-muted">No controls available for this device type.</p>';
-    panel.innerHTML = html;
+    panel.innerHTML = html || '<p class="text-muted">No controls available for this device type.</p>';
+    showGroupValues();
 }
 
-/**
- * Control group
- */
+/** Send a group command, showing its result first and taking it back if every device refuses. */
 window.controlGroup = async function(groupId, command) {
+    const settlePower = command.state ? guessGroupPower(membersOf(groupId), command.state === 'ON') : null;
+    const cover = command.cover_state;
+    if (cover === 'STOP') dropSlider(sliderKey(groupId, 'pos'));
+    else if (cover) holdSlider(sliderKey(groupId, 'pos'), cover === 'OPEN' ? 100 : 0, 2);
+    showGroupValues();
+    const takeBack = () => {
+        settlePower?.();
+        dropSlider(sliderKey(groupId, ''));
+        showGroupValues();
+    };
+
     try {
         log.log(`🎮 Sending group ${groupId} command:`, command);
 
@@ -770,8 +796,12 @@ window.controlGroup = async function(groupId, command) {
         if (result.error) {
             log.error(`❌ Group control error:`, result.error);
             window.toast.error(`Error: ${result.error}`);
+            takeBack();
             return;
         }
+        if (allRefused(result.results)) takeBack();
+        else settlePower?.(result.results);
+        showGroupValues();
 
         log.log(`✅ Group ${groupId} controlled:`, result);
 
@@ -801,18 +831,10 @@ window.controlGroup = async function(groupId, command) {
             }
         }
 
-        // Refresh device states after a short delay (only if some succeeded)
-        if (result.results && result.results.some(r => r.success)) {
-            setTimeout(() => {
-                if (window.fetchAllDevices) {
-                    window.fetchAllDevices();
-                }
-            }, 500);
-        }
-
     } catch (error) {
         log.error("❌ Failed to control group:", error);
         window.toast.error(`Failed to control group: ${error.message}`);
+        takeBack();
     }
 }
 
@@ -971,58 +993,15 @@ window.showGroupColorMode = function(groupId, mode) {
 };
 
 
-/**
- * Send color command to group
- */
-window.sendGroupColor = async function(groupId, hexColor, saturation) {
-    const command = {};
-
-    // If hexColor is provided, convert it to HS
-    if (hexColor) {
-        // Simple Hex to RGB conversion
-        const r = parseInt(hexColor.slice(1, 3), 16);
-        const g = parseInt(hexColor.slice(3, 5), 16);
-        const b = parseInt(hexColor.slice(5, 7), 16);
-
-        // Convert RGB to HS (Simplified for Zigbee)
-        const hs = rgbToHs(r, g, b);
-        command.hs_color = [hs.h, hs.s];
-    }
-
-    // If saturation is provided from the slider, update it
-    if (saturation !== null && saturation !== undefined) {
-        if (!command.hs_color) {
-            const picker = document.getElementById(`groupColorPicker_${groupId}`);
-            return window.sendGroupColor(groupId, picker.value, saturation);
-        }
-        command.hs_color[1] = parseInt(saturation);
-    }
-
-    await window.controlGroup(groupId, command);
+/** Send a picked colour, or just a new saturation for the colour showing. */
+window.sendGroupColor = function(groupId, hexColor, saturation) {
+    const picker = document.getElementById(`groupColorPicker_${groupId}`);
+    const { h, s } = hexColor ? hexToHS(hexColor)
+        : { h: Number(picker.dataset.hue ?? hexToHS(picker.value).h), s: Number(saturation) };
+    holdSlider(sliderKey(groupId, 'hue'), h, 2);
+    if (hexColor) holdSlider(sliderKey(groupId, 'sat'), s, 2);
+    return window.controlGroup(groupId, { hs_color: [h, s] });
 };
-
-/**
- * Helper: RGB to HS conversion
- */
-function rgbToHs(r, g, b) {
-    r /= 255; g /= 255; b /= 255;
-    const max = Math.max(r, g, b), min = Math.min(r, g, b);
-    let h, s, v = max;
-    const d = max - min;
-    s = max === 0 ? 0 : d / max;
-
-    if (max === min) {
-        h = 0;
-    } else {
-        switch (max) {
-            case r: h = (g - b) / d + (g < b ? 6 : 0); break;
-            case g: h = (b - r) / d + 2; break;
-            case b: h = (r - g) / d + 4; break;
-        }
-        h /= 6;
-    }
-    return { h: Math.round(h * 360), s: Math.round(s * 100) };
-}
 
 
 // Export functions

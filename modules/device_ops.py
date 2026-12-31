@@ -7,6 +7,7 @@ streamed while it runs (docs/device-ops.md).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import logging
 import time
@@ -57,6 +58,16 @@ WAITING = ("The device is asleep and did not answer. This runs again by itself t
            "it wakes; pressing its button wakes it now.")
 
 
+RETRYING = ("The device fell asleep before it answered everything. Set-up runs again by itself the "
+            "next time it wakes; pressing its button wakes it now.")
+
+
+def unanswered(exc: Exception) -> bool:
+    """Whether a request failed because the device was not there, not because it refused."""
+    from modules.zmm_settings import _undelivered
+    return _undelivered(exc)
+
+
 def _ago(seconds: float) -> str:
     if seconds < 90:
         return f"{int(seconds)} s ago"
@@ -71,12 +82,15 @@ class DeviceOp:
         self.ieee, self.action = ieee, action
         self.started = time.time()
         self.steps: List[Dict[str, Any]] = []
+        self.missed: List[str] = []     # steps the device was not there to answer
         self.lines: List[Dict[str, Any]] = []
         self.error: Optional[str] = None
 
     def step(self, what: str, ok: bool, reason: Optional[str] = None,
-             cluster: Optional[int] = None, attr: Optional[int] = None) -> None:
+             cluster: Optional[int] = None, attr: Optional[int] = None, missed: bool = False) -> None:
         self.steps.append({"what": what, "ok": ok, "reason": reason, "cluster": cluster, "attr": attr})
+        if not ok and (missed or reason == "timeout") and what not in self.missed:
+            self.missed.append(what)
 
     def _judge(self, s: Dict[str, Any], now: float) -> str:
         """ok | declined (refused, yet the device reports it anyway) | failed:
@@ -122,14 +136,42 @@ class DeviceOp:
 
 
 def step(what: str, ok: bool, reason: Optional[str] = None, *,
-         cluster: Optional[int] = None, attr: Optional[int] = None) -> None:
+         cluster: Optional[int] = None, attr: Optional[int] = None, missed: bool = False) -> None:
     """Record a step's answer on the action running in this context; nothing
     outside one, so instrumented code costs nothing on the normal path.
     `cluster`/`attr` name what a reporting step was for, so the verdict can
-    check whether the device reports it anyway."""
+    check whether the device reports it anyway. `missed`: the device was not
+    there to answer (a "timeout" reason says so by itself)."""
     op = _current.get()
     if op is not None:
-        op.step(what, ok, reason, cluster, attr)
+        op.step(what, ok, reason, cluster, attr, missed)
+
+
+def step_error(what: str, exc: Exception, **about: Any) -> None:
+    """A step that raised."""
+    step(what, False, reason_of(exc), missed=unanswered(exc), **about)
+
+
+def step_missed(what: str, exc: Exception) -> None:
+    """A best-effort step that raised: worth a retry if the device was not
+    there, not worth reporting if it refused."""
+    if unanswered(exc):
+        step_error(what, exc)
+
+
+@contextlib.contextmanager
+def observed(ieee: str, action: str):
+    """The action running in this context, or a private one outside any."""
+    op = _current.get()
+    if op is not None:
+        yield op
+        return
+    op = DeviceOp(ieee, action)
+    token = _current.set(op)
+    try:
+        yield op
+    finally:
+        _current.reset(token)
 
 
 def step_status(what: str, status: Any, **about: Any) -> None:
@@ -204,9 +246,15 @@ async def run(ieee: str, action: str, work: Callable[[], Awaitable[Any]],
         _current.reset(token)
         root.removeHandler(tap)
     report = op.report()
-    if not op.error and isinstance(result, dict) and result.get("waiting"):
-        # Not a failure: it was asleep, and the work runs itself at its next wake.
-        report["verdict"] = "waiting"
-        report["advice"] = [{"reason": "asleep", "text": WAITING}]
+    if not op.error and isinstance(result, dict):
+        retry = result.get("retry")
+        if result.get("waiting") or (retry and report["verdict"] == "failed"):
+            # Not a failure: it was asleep, and the work runs itself at its next wake.
+            report["verdict"] = "waiting"
+            report["advice"] = [{"reason": "asleep", "text": WAITING}]
+        elif retry:
+            # In place of "wake it and run this again", which it needs nobody to do.
+            report["advice"] = [{"reason": "asleep", "text": RETRYING}] + [
+                a for a in report["advice"] if a["reason"] != "timeout"]
     emit(EVENT, {**report, "phase": "done"})
     return {"success": op.error is None, **report, "result": result}

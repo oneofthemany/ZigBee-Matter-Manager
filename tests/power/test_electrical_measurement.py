@@ -38,10 +38,10 @@ class _Cluster:
         self.sent.append(("bind",))
         return [0]
 
-    def find_attribute(self, name):
+    def find_attribute(self, name_or_id):
         # zigpy 2.x's batched reporting takes attribute definitions as keys
         from zigpy.zcl.clusters.homeautomation import ElectricalMeasurement
-        return ElectricalMeasurement.attributes_by_name[name]
+        return ElectricalMeasurement.find_attribute(name_or_id)
 
     async def configure_reporting_multiple(self, records):
         self.sent.append(("configure_reporting", sorted(getattr(a, "name", a) for a in records)))

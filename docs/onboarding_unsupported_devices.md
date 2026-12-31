@@ -1,8 +1,10 @@
 # Onboarding Unsupported Devices
 
-ZigBee Manager can now onboard devices that don't have dedicated cluster handlers. When a device joins the network with clusters that aren't in the handler registry, the system automatically attaches a **GenericClusterHandler** that captures all attribute reports and commands — nothing is silently dropped.
+ZigBee Matter Manager can onboard devices that don't have dedicated cluster handlers. When a device joins the network with clusters that aren't in the handler registry, the system automatically attaches a **GenericClusterHandler** that captures all attribute reports and commands — nothing is silently dropped.
 
-You can then map raw attribute keys to friendly names through the UI, and optionally promote those mappings to model-level definitions so all devices of the same type get the same treatment automatically.
+You can then map raw values to friendly names through the UI, and optionally promote those mappings to a model profile so all devices of the same type get the same treatment automatically.
+
+For most devices the guided route is easier: see [Teaching ZMM a new device](learning-a-device.md). This page covers naming single values by hand.
 
 ---
 
@@ -10,22 +12,21 @@ You can then map raw attribute keys to friendly names through the UI, and option
 
 ### The Three Layers
 
-1. **GenericClusterHandler** — automatically attached to any cluster without a dedicated handler. Captures all data as raw keys like `cluster_0500_attr_0000`.
+1. **GenericClusterHandler** — automatically attached to any cluster without a dedicated handler. Captures all data as raw keys like `cluster_0500_attr_0000`. Known makers' clusters use a prefix for the maker instead of `cluster_…`.
 
-2. **Device Override Manager** — a JSON-driven definition system (`data/device_overrides.json`) that maps raw keys to friendly names, with optional scaling, units, and Home Assistant device classes.
+2. **Profile store** (`modules/device_profiles.py`) — maps raw keys to friendly names, with optional scaling, units, and Home Assistant device classes. Mappings for one device are in `data/ieee_overrides.json`, model profiles in `data/device_profiles/`. See [Device profiles](device-profiles.md).
 
-3. **Mappings UI** — a tab in the device modal that lets you map attributes visually, no code changes or restarts required.
+3. **Signals** — a page in the device window that shows every value the device sends and lets you name it, no code changes or restarts required.
 
 ### What Gets Skipped
 
 Infrastructure clusters are excluded from generic fallback automatically:
 
 - `0x0019` — OTA Upgrade
-- `0x0020` — Poll Control
 - `0x0021` — Green Power Proxy
 - `0x000A` — Time
 
-These are network housekeeping, not device data.
+These are network housekeeping, not device data. Poll Control (`0x0020`) has a handler of its own.
 
 ---
 
@@ -35,10 +36,10 @@ These are network housekeeping, not device data.
 
 Enable pairing from the web UI (or via a specific router) and put the device into pairing mode. Once joined, the device appears in the device list.
 
-Check the application logs — you should see messages like:
+When the device reports a value on a cluster with no dedicated handler, the application log shows a line like:
 
 ```
-[00:11:22:33:44:55:66:77] No handler for 0x0B04 on EP1 — using GenericClusterHandler
+[00:11:22:33:44:55:66:77] Generic: 0xFC01/0x0000 = 1
 ```
 
 This confirms the generic fallback is working.
@@ -55,50 +56,50 @@ Trigger the device to produce data:
 
 Each action should generate attribute reports or cluster commands that the GenericClusterHandler captures into the device state.
 
-### 3. Open the Device Modal
+### 3. Open the Signals page
 
-Click **Manage** on the device in the device list. If any generic cluster data has been captured, a **Mappings** tab will appear alongside the standard Overview, Control, Binding, Clusters, and Automation tabs.
+Click **Manage** on the device in the device list, then **Advanced → Device definition → Signals**. It lists what the device is sending, live, with each value's address.
 
-### 4. Review Unmapped Attributes
+### 4. Show ZMM the control
 
-The Mappings tab shows two sections:
+1. Click **Learn a control**, then **Start — capture baseline**.
+2. Operate the device: press the button, open the door, change the setting.
+3. The signals that changed are listed. Click **Name it** beside the one you want, or **Name action** for a button press.
 
-**Unmapped Attributes** — raw keys the device is reporting that don't have friendly names yet. Each row shows the raw key (e.g. `cluster_0500_attr_0000`) and its current value.
+### 5. Name it
 
-**Active Mappings** — any keys you've already mapped.
+For a value, a form appears with:
 
-### 5. Map an Attribute
+| Field             | Description                  | Example                              |
+|-------------------|------------------------------|--------------------------------------|
+| **Friendly name** | The state key this becomes   | `contact`, `temperature`, `humidity` |
+| **Unit**          | Unit of measurement for HA   | `°C`, `%`, `lux`                     |
+| **Divide by**     | Raw value is divided by this | `100` for ZCL centidegrees → °C      |
+| **Device class**  | Home Assistant device class  | `temperature`, `humidity`, `door`    |
+| **Invert**        | Swaps 0 and 1                | a contact that reports the wrong way round |
 
-Click the **Map** button next to an unmapped key. A dialog appears with:
-
-| Field               | Description                  | Example                              |
-|---------------------|------------------------------|--------------------------------------|
-| **Friendly Name**   | The state key this becomes   | `contact`, `temperature`, `humidity` |
-| **Scale (divisor)** | Raw value is divided by this | `100` for ZCL centidegrees → °C      |
-| **Unit**            | Unit of measurement for HA   | `°C`, `%`, `lux`                     |
-| **Device Class**    | Home Assistant device class  | `temperature`, `humidity`, `door`    |
-
-Click **Save**. The mapping takes effect immediately — no restart needed. Next time the device reports that attribute, it will appear under the friendly name in the device state and in Home Assistant.
+Click **Save mapping** (or **Save action** for a press). No restart is needed. Next time the device reports that value, it appears under the friendly name in the device state.
 
 ### 6. Verify
 
 After mapping, trigger the device again. Check:
 
 - The **Overview** tab shows the friendly-named values
-- Home Assistant receives the entity via MQTT discovery (if device class was set)
-- The **Active Mappings** section in the Mappings tab reflects your configuration
+- The **Mapped** button on the Signals page lists your mappings, where you can **Edit** or **Remove** each one
 
-### 7. Promote to Model Definition (Optional)
+### 7. Promote to a model profile (optional)
 
-Once you're happy with the mappings for a device, click **Promote to Model Definition** at the bottom of the Mappings tab. This converts your per-device (IEEE) mappings into a model-level definition.
+Once you're happy with the mappings for a device, click **Mapped**, then **Promote to model profile**. This converts your per-device (IEEE) mappings into a profile for the model.
 
 What this means: any other device with the same model and manufacturer that joins the network will automatically get the same friendly names, scaling, and units without any manual mapping.
 
-Model definitions are stored in `data/device_overrides.json` and persist across restarts.
+Model profiles are stored in `data/device_profiles/`, one file each, and persist across restarts.
 
 ---
 
 ## Common Mapping Scenarios
+
+ZMM has dedicated handlers for the standard clusters below, so these values normally arrive already named. The tables show the usual scaling, for a device whose values still turn up raw.
 
 ### Door/Window Contact Sensor
 
@@ -137,26 +138,25 @@ For manufacturer-specific clusters (e.g. `0xFC01`), use the debugger to observe 
 
 ## Managing Definitions via API
 
-All override management is available through the REST API for scripting or bulk operations.
+All mapping management is available through the REST API for scripting or bulk operations. The older `/api/device_overrides` routes still answer, but they keep a separate file (`data/device_overrides.json`) that the profile store only reads at start-up, to import what it lacks; use the routes below.
 
-### View all overrides
-
-```
-GET /api/device_overrides
-```
-
-### View mappings for a specific device
+### View all profiles
 
 ```
-GET /api/device_overrides/{ieee}
+GET /api/profiles
 ```
 
-Returns model definition (if any), per-device mappings, and a list of unmapped `cluster_*` keys currently in the device state.
+### View the profile and mappings for a specific device
+
+```
+GET /api/profiles/device/{ieee}
+GET /api/signals/{ieee}/mappings
+```
 
 ### Add a per-device mapping
 
 ```
-POST /api/device_overrides/ieee_mapping
+POST /api/profiles/ieee_mapping
 Content-Type: application/json
 
 {
@@ -172,7 +172,7 @@ Content-Type: application/json
 ### Remove a per-device mapping
 
 ```
-DELETE /api/device_overrides/ieee_mapping
+DELETE /api/profiles/ieee_mapping
 Content-Type: application/json
 
 {
@@ -181,22 +181,28 @@ Content-Type: application/json
 }
 ```
 
-### Add a model-level definition
+### Add or replace a model profile
 
 ```
-POST /api/device_overrides/definition
+POST /api/profiles
 Content-Type: application/json
 
 {
-    "model": "lumi.sensor_magnet.aq2",
-    "manufacturer": "LUMI",
-    "definition": {
-        "clusters": {
-            "0x0500": {
-                "attributes": {
-                    "0x0000": {
-                        "name": "contact",
-                        "device_class": "door"
+    "id": "lumi.sensor_magnet.aq2",
+    "protocol": "zigbee",
+    "match": {
+        "model": "lumi.sensor_magnet.aq2",
+        "manufacturer": "LUMI"
+    },
+    "endpoints": {
+        "1": {
+            "clusters": {
+                "0x0500": {
+                    "attributes": {
+                        "0x0000": {
+                            "name": "contact",
+                            "device_class": "door"
+                        }
                     }
                 }
             }
@@ -205,16 +211,12 @@ Content-Type: application/json
 }
 ```
 
-### Remove a model-level definition
+The full format is in [Device profiles](device-profiles.md).
+
+### Remove a model profile
 
 ```
-DELETE /api/device_overrides/definition
-Content-Type: application/json
-
-{
-    "model": "lumi.sensor_magnet.aq2",
-    "manufacturer": "LUMI"
-}
+DELETE /api/profiles/{profile_id}
 ```
 
 ---
@@ -223,16 +225,18 @@ Content-Type: application/json
 
 ```
 data/
-  device_overrides.json       # Persisted definitions and IEEE overrides
+  ieee_overrides.json         # Per-device mappings and pinned profiles
+  device_profiles/            # Your model profiles, one JSON file each
 
 handlers/
   generic.py                  # GenericClusterHandler (fallback)
 
 modules/
-  device_overrides.py         # DeviceOverrideManager singleton
+  device_profiles.py          # The profile store
+  device_profiles_apply.py    # Applies profiles and mappings to device state
 
 static/js/modal/
-  mappings.js                 # Mappings tab UI
+  signals.js                  # Signals page: live values, learn, mapped list
 ```
 
 ---
@@ -243,8 +247,8 @@ static/js/modal/
 
 - **Scale matters** — ZCL attributes often use integer representations. Temperature is centidegrees (÷100), humidity is centipercent (÷100), voltage might be in decivolts (÷10). Check the ZCL specification for the correct divisor.
 
-- **Promote early** — once you've confirmed the mappings work for one device, promote to a model definition immediately. If you buy a second one, it'll just work.
+- **Promote early** — once you've confirmed the mappings work for one device, promote to a model profile immediately. If you buy a second one, it'll just work.
 
-- **Restart not required** — all mapping changes via the UI or API are applied immediately. The override manager reloads from `device_overrides.json` at startup, and saves after every change.
+- **Restart not required** — all mapping changes via the UI or API are applied immediately. The profile store loads its files at startup, and saves after every change.
 
 - **Dedicated handlers are still better** — the generic system is great for getting devices working quickly, but if a device needs complex logic (state machines, command generation, binding quirks), a dedicated handler in `handlers/` is the right long-term solution. Use the generic system to understand the device, then write a proper handler if needed.

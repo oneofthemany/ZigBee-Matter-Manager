@@ -10,6 +10,7 @@ import asyncio
 import logging
 from typing import Any, Dict, Optional
 
+from modules import device_ops
 from .base import ClusterHandler, register_handler
 
 logger = logging.getLogger("handlers.security")
@@ -322,8 +323,9 @@ class IASZoneHandler(ClusterHandler):
         """
         try:
             # Bind the cluster
-            await self.cluster.bind()
+            bound = await self.cluster.bind()
             logger.info(f"[{self.device.ieee}] IAS Zone cluster bound")
+            device_ops.step_status("Bind IAS Zone", next(iter(bound or []), 0))
 
             # Get coordinator IEEE address for CIE enrollment
             try:
@@ -338,6 +340,7 @@ class IASZoneHandler(ClusterHandler):
                 logger.info(f"[{self.device.ieee}] IAS Zone enrolled with CIE address")
             except Exception as e:
                 logger.warning(f"[{self.device.ieee}] Failed to write CIE address: {e}")
+                device_ops.step_missed("Enrol IAS Zone", e)
 
             # Read zone type to understand what kind of sensor this is
             try:
@@ -350,11 +353,13 @@ class IASZoneHandler(ClusterHandler):
                         self._learn_zone_type(result[0][self.ATTR_ZONE_TYPE])
             except Exception as e:
                 logger.warning(f"[{self.device.ieee}] Failed to read zone type: {e}")
+                device_ops.step_missed("Read IAS zone type", e)
 
             return True
             
         except Exception as e:
             logger.warning(f"[{self.device.ieee}] IAS Zone configuration failed: {e}")
+            device_ops.step_missed("Bind IAS Zone", e)
             return False
 
     def get_attr_name(self, attrid: int) -> str:

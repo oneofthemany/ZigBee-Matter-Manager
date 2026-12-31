@@ -17,7 +17,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-JS_TESTS = ["test_utils.mjs", "test_manager_link.mjs", "test_drive_track.mjs", "test_tab_routing.mjs", "test_sw_cache.mjs", "test_last_devices.mjs", "test_frames_last.mjs", "test_occupancy_tiles.mjs", "test_overview_rows.mjs", "test_vendor_loader.mjs", "test_device_inputs.mjs", "test_tab_loader.mjs", "test_therapy_voices.mjs"]
+JS_TESTS = ["test_utils.mjs", "test_manager_link.mjs", "test_drive_track.mjs", "test_tab_routing.mjs", "test_sw_cache.mjs", "test_last_devices.mjs", "test_frames_last.mjs", "test_occupancy_tiles.mjs", "test_overview_rows.mjs", "test_vendor_loader.mjs", "test_device_inputs.mjs", "test_tab_loader.mjs", "test_therapy_voices.mjs", "test_esp_serial_browser.mjs", "test_mesh_health.mjs", "test_live_state.mjs", "test_device_state.mjs",
+         "test_slider_hold.mjs", "test_slider_screens.mjs", "test_groups_window.mjs", "test_huesync_screens.mjs", "test_hue_music.mjs", "test_lock_buttons.mjs", "test_cover_icon.mjs", "test_setup_missing.mjs", "test_unnamed_advice.mjs"]
 
 
 def main() -> int:

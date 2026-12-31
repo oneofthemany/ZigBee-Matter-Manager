@@ -243,7 +243,9 @@
                 if (stateKey !== undefined) {
                     isOn = String(stateKey).toUpperCase() === 'ON';
                 } else {
-                    return; // No state data for this EP
+                    html += '<span class="zbm-onoff-badge off" title="' + (multiEp ? 'EP' + epId + ' ' : '') + 'Not reported yet">' +
+                            (multiEp ? 'EP' + epId + ' ' : '') + '—</span> ';
+                    return;
                 }
             }
 
@@ -272,15 +274,20 @@
         if (typeof s.position === 'number') position = s.position;
         else if (typeof s.cover_position === 'number') position = s.cover_position;
 
+        var shown = window._shownPosition ? window._shownPosition(device.ieee, position) : position;
+        var held = shown !== position;
+        position = shown;
+
         var isOpen, isClosed;
-        if (s.is_open === true) { isOpen = true; isClosed = false; }
+        if (held) { isOpen = position >= 99; isClosed = position <= 1; }
+        else if (s.is_open === true) { isOpen = true; isClosed = false; }
         else if (s.is_closed === true) { isOpen = false; isClosed = true; }
         else if (position !== null) { isOpen = position >= 99; isClosed = position <= 1; }
         else { return ''; }
 
         var label, cls, icon;
         if (isOpen) { label = 'OPEN'; cls = 'zbm-cover-open'; icon = 'fa-window-maximize'; }
-        else if (isClosed) { label = 'CLOSED'; cls = 'zbm-cover-closed'; icon = 'fa-window-minimize'; }
+        else if (isClosed) { label = 'CLOSED'; cls = 'zbm-cover-closed'; icon = 'fa-align-justify'; }
         else { label = (position !== null ? position + '%' : 'PARTIAL'); cls = 'zbm-cover-partial'; icon = 'fa-arrows-alt-v'; }
 
         var posSuffix = (!isOpen && !isClosed && position !== null) ? '' :
@@ -362,11 +369,12 @@
                 // Contact sensor status
                 var capList = device.capability_list || [];
                 if (capList.indexOf('contact_sensor') !== -1) {
-                    var isClosed = s.contact === true || s.is_open === false;
-                    var contactLabel = isClosed ? 'CLOSED' : 'OPEN';
-                    var contactClass = isClosed ? 'zbm-contact-closed' : 'zbm-contact-open';
+                    var contactKnown = typeof s.contact === 'boolean' || typeof s.is_open === 'boolean';
+                    var isClosed = typeof s.contact === 'boolean' ? s.contact : s.is_open === false;
+                    var contactLabel = !contactKnown ? '—' : isClosed ? 'CLOSED' : 'OPEN';
+                    var contactClass = !contactKnown ? 'text-muted' : isClosed ? 'zbm-contact-closed' : 'zbm-contact-open';
                     extras += ' <span class="' + contactClass + '" title="Contact: ' + contactLabel + '">' +
-                              '<i class="fas ' + (isClosed ? 'fa-door-closed' : 'fa-door-open') + '"></i> ' +
+                              '<i class="fas ' + (isClosed || !contactKnown ? 'fa-door-closed' : 'fa-door-open') + '"></i> ' +
                               contactLabel + '</span>';
                 }
 
@@ -385,8 +393,9 @@
                     });
                 } else if (capList.indexOf('motion_sensor') !== -1 || capList.indexOf('occupancy_sensing') !== -1) {
                     var motion = s.occupancy === true || s.motion === true || s.presence === true;
-                    var motionLabel = motion ? 'MOTION' : 'CLEAR';
-                    var motionClass = motion ? 'zbm-motion-active' : 'zbm-motion-clear';
+                    var motionKnown = [s.occupancy, s.motion, s.presence].some(function (v) { return v !== undefined && v !== null; });
+                    var motionLabel = !motionKnown ? '—' : motion ? 'MOTION' : 'CLEAR';
+                    var motionClass = !motionKnown ? 'text-muted' : motion ? 'zbm-motion-active' : 'zbm-motion-clear';
                     extras += ' <span class="' + motionClass + '" title="Motion: ' + motionLabel + '">' +
                               '<i class="fas ' + (motion ? 'fa-running' : 'fa-shield-alt') + '"></i> ' +
                               motionLabel + '</span>';

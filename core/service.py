@@ -523,6 +523,8 @@ class ZigbeeService(
                 self._db_maintenance_task = asyncio.create_task(
                     self._db_maintenance_loop()
                 )
+                from modules import mesh_watch
+                self._mesh_watch_task = asyncio.create_task(mesh_watch.run(self))
 
                 # Load saved polling intervals
                 for ieee, interval in self.polling_config.items():
@@ -702,7 +704,8 @@ class ZigbeeService(
                 logger.error(f"Failed to save zones config: {e}")
 
         for task in [self._save_task, self._watchdog_task, self._db_maintenance_task,
-                     self._announce_task, self._zones_init_task, self._scan_task]:
+                     self._announce_task, self._zones_init_task, self._scan_task,
+                     getattr(self, "_mesh_watch_task", None)]:
             if task and not task.done():
                 task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -1029,7 +1032,8 @@ class ZigbeeService(
         try:
             if ieee in self.devices:
                 self.devices[ieee].update_last_seen()
-                from modules import zmm_settings
+                from modules import mesh_watch, zmm_settings
+                mesh_watch.heard(ieee)
                 zmm_settings.on_heard(self.devices[ieee])
         except Exception:
             pass
@@ -1323,7 +1327,7 @@ class ZigbeeService(
                         self._save_json("./data/device_settings.json", self.device_settings)
                 # A setting the device did not take is not saved: say which.
                 return {"success": True, "failed": failed, "queued": queued, "unconfirmed": unconfirmed,
-                        "applied": outcome.get("applied") or {},
+                        "applied": outcome.get("applied") or {}, "retry": bool(outcome.get("retry")),
                         "waiting": bool(outcome.get("waiting")) or bool(
                             config and queued and not failed and not outcome.get("applied"))}
             except NcpFailure as e:
@@ -2119,6 +2123,14 @@ class ZigbeeService(
             logger.warning(f"permit_join failed: {error_msg}")
             return {"success": False, "error": error_msg}
 
+        # Before anything changes: a request that can't run must not end a rescue.
+        if duration and ieee and ieee not in self.devices:
+            return {"success": False, "error": "Target device not found"}
+
+        # A rescue window refuses strangers; the device being paired is one.
+        from modules import mesh_watch
+        mesh_watch.user_permit()
+
         if duration == 0:
             self.pairing_expiration = 0
             self._permit_join_via = None
@@ -2133,8 +2145,6 @@ class ZigbeeService(
 
         if ieee:
             self._permit_join_via = ieee
-            if ieee not in self.devices:
-                return {"success": False, "error": "Target device not found"}
             try:
                 zdev = self.devices[ieee].zigpy_dev
                 await zdev.zdo.Mgmt_Permit_Joining_req(duration, 1)
@@ -2143,6 +2153,7 @@ class ZigbeeService(
             except Exception as e:
                 # Add verbose logging instead of silently swallowing the error!
                 logger.error(f"permit_join for targeted IEEE {ieee} failed: {e}", exc_info=True)
+                self.pairing_expiration = 0
                 return {"success": False, "error": str(e)}
         else:
             self._permit_join_via = None
@@ -2153,7 +2164,20 @@ class ZigbeeService(
             except Exception as e:
                 # Add verbose logging instead of silently swallowing the error!
                 logger.error(f"permit_join for all devices failed: {e}", exc_info=True)
+                self.pairing_expiration = 0
                 return {"success": False, "error": str(e)}
+
+    def set_switched(self, ieee: str, on: bool) -> Dict[str, Any]:
+        """Mark a router as on a switched supply (mesh-health.md §5), and keep it."""
+        from modules import mesh_watch
+        watch = mesh_watch.get_watch()
+        if watch is None:
+            return {"success": False, "error": "Zigbee network is not yet started or initialized."}
+        result = watch.set_switched(ieee, on)
+        if result["success"]:
+            self._save_json("./data/device_settings.json", self.device_settings)
+            result["mesh"] = watch.device_view(ieee)
+        return result
 
     def get_pairing_status(self):
         now = time.time()
@@ -2191,6 +2215,7 @@ class ZigbeeService(
     def get_device_list(self, facts=None):
         """Get list of all devices with their current state - JSON-safe.
         `facts`, from read_facts_table, spares the loop the table read."""
+        from modules import mesh_watch
         from modules.zigbee_cache import facts_snapshot, get_facts
         # Runs on the event loop, so a slow build stalls every request: time it
         # by section and by device, and say so only when it is slow.
@@ -2262,6 +2287,7 @@ class ZigbeeService(
                         "capabilities": endpoints,
                         "capability_list": caps,
                         "settings": self.device_settings.get(ieee, {}),
+                        "mesh": timed("mesh", lambda: mesh_watch.device_view(ieee)),
                         "available": timed("available", zdev.is_available),
                         "config_schema": timed("config_schema", lambda: zdev.get_device_config_schema() if hasattr(zdev, 'get_device_config_schema') else []),
                         # Raw keys its entry names: shown under their name, not twice.

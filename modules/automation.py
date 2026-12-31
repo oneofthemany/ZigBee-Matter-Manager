@@ -178,6 +178,37 @@ def iter_leaf_conditions(conditions):
         else:
             yield c
 
+LIGHT_LEVEL_ATTRS = frozenset({"illuminance_lux", "illuminance", "lux",
+                               "light_level", "illumination"})
+TURN_ON_COMMANDS = frozenset({"on", "brightness", "level"})
+
+
+def _is_dark_check(cond) -> bool:
+    return cond.get("attribute") in LIGHT_LEVEL_ATTRS and cond.get("operator") in ("lt", "lte")
+
+
+def _turns_on(steps) -> bool:
+    """Whether any step, at any depth, turns something on."""
+    if isinstance(steps, list):
+        return any(_turns_on(s) for s in steps)
+    if not isinstance(steps, dict):
+        return False
+    if steps.get("type") == "command":
+        return steps.get("command") in TURN_ON_COMMANDS
+    return any(_turns_on(v) for v in steps.values())
+
+
+def holds_dark(rule) -> bool:
+    """Whether the rule's own light could fail its darkness check. A rule with
+    nothing but light-level conditions is left out: no other would ever end it."""
+    conditions = rule.get("conditions") or []
+    return (str(rule.get("condition_logic", "and")).lower() != "or"
+            and any(_is_dark_check(c) for c in conditions)
+            and any(c.get("attribute") not in LIGHT_LEVEL_ATTRS
+                    for c in iter_leaf_conditions(conditions))
+            and _turns_on(rule.get("then_sequence")))
+
+
 OPERATORS = {
     "eq":  lambda a, b: a == b,
     "neq": lambda a, b: a != b,
@@ -1467,7 +1498,8 @@ class AutomationEngine:
         # Zone crossings and change triggers fire on a moment (see _is_edge_rule).
         edge = self._is_edge_rule(conditions)
         all_matched, cond_results, has_sustain = self._eval_conditions_block(
-            conditions, rule_id, {}, {}, now, logic, view=view, names=names)
+            conditions, rule_id, {}, {}, now, logic, view=view, names=names,
+            hold_dark=self._rule_states.get(rule_id) == "matched" and holds_dark(rule))
 
         if has_sustain:
             wait = self._schedule_sustain_recheck(rule_id, cond_results)
@@ -1535,7 +1567,8 @@ class AutomationEngine:
         if prev_state == new_state:
             if new_state == "matched":
                 self._trace(rule_id, "transition", "STILL_MATCHED",
-                            f"No transition: {rule_name}", level="DEBUG")
+                            f"No transition: {rule_name}", level="DEBUG",
+                            conditions=cond_results, condition_logic=logic)
             return
 
         if prev_state is None and new_state == "unmatched":
@@ -2062,7 +2095,7 @@ class AutomationEngine:
 
     def _eval_conditions_block(self, conditions, rule_id, changed_data, full_state,
                                now, logic="and", prev_values=None, view=None,
-                               names=None, key_prefix=""):
+                               names=None, key_prefix="", hold_dark=False):
         """Evaluate trigger conditions. Returns (matched, results, has_sustain).
 
         logic 'and' (default): every condition must pass.
@@ -2084,6 +2117,9 @@ class AutomationEngine:
         view, when given (see _condition_view), supplies each condition's own
         device reading, which is what lets AND/OR span several devices. Without
         it every condition reads the one device passed in.
+
+        hold_dark keeps an ungrouped 'light level below' condition met: the
+        rule has fired, and its own light is what raised the reading.
         """
         or_mode = str(logic).lower() == "or"
         results = []
@@ -2109,6 +2145,11 @@ class AutomationEngine:
                 matched, result, sustain_pending = self._eval_one_condition(
                     cond, i, rule_id, cd, fs, now, pv, skey=f"{rule_id}_{key}",
                     src=src, device=dev)
+                if hold_dark and not matched and _is_dark_check(cond):
+                    matched, sustain_pending = True, False
+                    result.update(result="PASS", held=True,
+                                  reason="held until another condition ends: "
+                                         "the rule's own light raises it")
                 if cond.get("ieee"):
                     # Name the device in the trace — otherwise a FAIL on another
                     # device's attribute reads as though it were the source's.

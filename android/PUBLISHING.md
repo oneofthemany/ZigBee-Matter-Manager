@@ -62,19 +62,17 @@ production for individual accounts.
 | **Distribution** | A link. Tester opens it, installs. | Testers by email list, updates arrive through Play |
 | **Good for** | Iterating on the car screen | Living with it day to day |
 
-**Read §8 before choosing.** Until 31 August 2026 this was a free choice, and
-the advice was to start with Internal App Sharing: lower commitment, and the
-reusable version code matters more than it sounds when you are rebuilding the
-screen repeatedly. The target API deadline changed the calculus.
+**Read §8 before choosing**: the track now needs a newer target API than this
+project has.
 
 **Go straight to the Internal Test Track if you have not uploaded yet.** It is
 the route that establishes the app record the Android Auto form factor needs
-(§7), it is the one you want for living with the screen day to day, and it is
-the one the deadline applies to. Internal App Sharing does not create an app in
-the Console, so time spent there is not progress toward a car launcher entry.
+(§7), and it is the one you want for living with the screen day to day. Internal
+App Sharing does not create an app in the Console, so time spent there is not
+progress toward a car launcher entry.
 
 Whether Internal App Sharing enforces the target API requirement is not
-documented either way. Do not find out at the deadline.
+documented either way.
 
 Internal App Sharing remains the better tool once the app exists and you are
 iterating on the screen — reusing version code `7` forever is worth having.
@@ -161,7 +159,7 @@ and that the pinning guards compiled in. It prints the `versionCode` it built,
 which is the one thing Play refuses an upload over without warning you first.
 
 `versionCode` must strictly increase on every upload — Play rejects a reused
-one. It is at **7** in `app/build.gradle.kts`; bump it and `versionName`
+one. It is in `app/build.gradle.kts`; bump it and `versionName`
 together, per the CHANGELOG's rule.
 
 1. Console → **Create app**. Name it, pick *App*, *Free*, accept declarations.
@@ -190,8 +188,8 @@ together, per the CHANGELOG's rule.
 **Data safety is not a formality here.** This app collects background location.
 Declare it: location, collected and transmitted, to the user's own server.
 Getting this wrong is a rejection, and honestly declaring it is easy — the app
-sends latitude, longitude, accuracy and a timestamp to one endpoint you typed in
-yourself, and nothing else. There is no analytics or crash reporting to declare.
+sends its position, and on a drive its speed and motion, to the hub you typed in
+yourself, and nowhere else. There is no analytics or crash reporting to declare.
 
 ---
 
@@ -218,36 +216,23 @@ is most of the work done.
 
 ---
 
-## 8. The target API deadline, and the order it forces
+## 8. The target API requirement
 
-This project is on `targetSdk = 35` / `compileSdk = 35`, and **31 August 2026**
-is the date that matters ([target API requirements](https://developer.android.com/google/play/requirements/target-sdk)).
+This project is on `targetSdk = 35` / `compileSdk = 35`, and Play has asked for
+more since **31 August 2026** ([target API requirements](https://developer.android.com/google/play/requirements/target-sdk)).
 
 Two separate rules apply, and confusing them is the trap:
 
 | Rule | Requires | Effect on this app at 35 |
 |---|---|---|
-| New apps and app **updates**, from 31 Aug 2026 | API **36** | An upload *after* the date is rejected |
-| Existing apps, to stay available to **new users** | API **35** | Already satisfied, indefinitely |
+| New apps and app **updates**, since 31 Aug 2026 | API **36** | An upload at 35 is rejected |
+| Existing apps, to stay available to **new users** | API **35** | Already satisfied |
 
-### The sequencing
-
-**Get the bundle uploaded at 35 before 31 August 2026.** An upload accepted
-before the deadline stays accepted, and 35 already satisfies the availability
-rule — so the app keeps working and keeps installing after the date passes.
-Only the *next update* needs 36.
-
-Miss the date and the position is worse than it sounds: the very first upload
-now needs 36, so the fuel screen does not reach the car until the SDK bump is
-done and tested. Uploading first turns the bump into unhurried work; not
-uploading makes it a blocker.
+So a bundle uploaded before that date keeps installing, and the next upload,
+first or not, needs `targetSdk` and `compileSdk` raised to 36.
 
 Bumping to 36 is not a one-line change to make blind — do it as its own piece of
-work with a device to test on, not in the middle of a release. That is precisely
-why it is worth getting an accepted upload behind you first.
-
-An extension to 1 November 2026 can be requested from the Console if the bump
-cannot be done in time.
+work with a device to test on, not in the middle of a release.
 
 ### One thing not to misread
 
@@ -270,7 +255,7 @@ different door.
 | "App bundle expected, APK found" | The track needs `bundleRelease`, not `assembleRelease`. §6. |
 | Play rejects the upload: cannot declare `android.hardware.type.automotive` and `com.google.android.gms.car.application` together | The AAOS feature declaration must be absent entirely, `required="false"` included. §4. |
 | Play rejects the upload: "needs to have the package name ..." | The Console app record is bound to a different `applicationId` than the bundle's, permanently. §6. |
-| Play rejects the upload over target API level | Uploading after 31 Aug 2026 on `targetSdk = 35`. Needs the bump to 36, or a Console extension. §8. |
+| Play rejects the upload over target API level | Uploading on `targetSdk = 35`. Needs the bump to 36. §8. |
 | Fuel screen appears, then the app is dropped by the host | A template the POI category does not permit, or the missing `androidx.car.app.MAP_TEMPLATES` permission. Both are already correct in this repo — suspect a manifest edit. |
 | Review rejected on driver distraction | Car app quality guidelines. The screen must stay a template; anything custom-drawn fails. |
 

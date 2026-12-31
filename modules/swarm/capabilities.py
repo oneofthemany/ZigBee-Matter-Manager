@@ -1270,9 +1270,10 @@ DEVICE_CLASS_RULES: Sequence[Tuple[str, Callable[[set], bool]]] = (
     ("presence_sensor",  lambda c: "presence" in c),
     ("button",           lambda c: "button" in c or "rotary" in c),
 
-    # Switchable things. A plug outranks a light: a metering socket often
-    # advertises a level cluster it does not use, while a dimmable bulb almost
-    # never reports power.
+    # Switchable things, for a device whose stack doesn't say which it is; one
+    # that does is believed (switchable_kind). A plug outranks a light: a
+    # metering socket often advertises a level cluster it does not use, while a
+    # dimmable bulb almost never reports power.
     ("plug",             lambda c: "on_off" in c and ("power" in c or "energy" in c)),
     ("color_light",      lambda c: "color" in c and "on_off" in c),
     ("light",            lambda c: "brightness" in c and "on_off" in c),
@@ -1285,12 +1286,34 @@ DEVICE_CLASS_RULES: Sequence[Tuple[str, Callable[[set], bool]]] = (
 )
 
 
-def classify(capabilities: Iterable[str]) -> str:
-    """Best single label for a device, most specific rule first."""
+SWITCHABLE_CLASSES = ("plug", "color_light", "light", "switch")
+
+
+def switchable_kind(declared: Iterable[str]) -> Optional[str]:
+    """"light" or "switch" as the device's own stack declares it, else None.
+
+    Folding both to on_off loses the difference, and clusters can't restore it:
+    a socket may dim its indicator LED and a bulb may meter its energy.
+    """
+    names = set(declared)
+    return "light" if "light" in names else "switch" if "switch" in names else None
+
+
+def classify(capabilities: Iterable[str], kind: Optional[str] = None) -> str:
+    """Best single label for a device, most specific rule first.
+
+    `kind` is switchable_kind()'s answer; it decides between a light and a plug
+    or switch, and nothing else.
+    """
     caps = set(capabilities)
     for label, test in DEVICE_CLASS_RULES:
-        if test(caps):
-            return label
+        if not test(caps):
+            continue
+        if label in SWITCHABLE_CLASSES and kind == "light":
+            return "color_light" if "color" in caps else "light"
+        if label in SWITCHABLE_CLASSES and kind == "switch":
+            return "plug" if caps & {"power", "energy"} else "switch"
+        return label
     return "generic"
 
 

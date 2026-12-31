@@ -4,6 +4,8 @@
  * both device generations render from one layout. Reuses the #capModal shell.
  */
 
+import { dropSlider, onSliderSettled, renderAround, sliderAttrs, sliderValue } from '../slider-hold.js';
+
 const log = zmmLog('blueair-modal');
 
 const TOGGLES = [
@@ -24,6 +26,7 @@ const READINGS = [
 ];
 
 let currentDeviceId = null;
+let shown = null;       // the status on screen
 
 function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, c =>
@@ -65,7 +68,8 @@ export async function refreshBlueairModal(deviceId, maxAge = 0) {
 async function blueairControl(changes) {
     const deviceId = currentDeviceId;
     const body = document.getElementById('capModalBody');
-    body?.querySelectorAll('button, input').forEach(el => { el.disabled = true; });
+    // Not the sliders: disabling one ends a drag that has already begun.
+    body?.querySelectorAll('button').forEach(el => { el.disabled = true; });
     try {
         const res = await fetch(`/api/blueair/devices/${encodeURIComponent(deviceId)}/control`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -75,13 +79,29 @@ async function blueairControl(changes) {
         if (deviceId === currentDeviceId) renderBlueairModal(res.status);
     } catch (e) {
         window.toast?.error?.('Blueair control failed', e.message);
+        dropSlider(`ba:${deviceId}:`);
         await refreshBlueairModal(deviceId);
     }
 }
 
+/** Read the device again once a slider stops waiting: its cloud answers late. */
+onSliderSettled('ba:', key => {
+    const open = document.querySelector('#capModalBody #bamRefresh');
+    if (open && key.startsWith(`ba:${currentDeviceId}:`)) refreshBlueairModal(currentDeviceId, 0);
+});
+
+window.blueairFan = value => {
+    const changes = { fan_speed_pct: Number(value) };
+    // A manual speed only sticks with auto mode off.
+    if (shown?.auto && shown.capabilities?.auto) changes.auto = false;
+    blueairControl(changes);
+};
+window.blueairBright = value => blueairControl({ brightness: Number(value) });
+
 function renderBlueairModal(d) {
     const body = document.getElementById('capModalBody');
     if (!body) return;
+    shown = d;
     const caps = d.capabilities || {};
     const on = !!d.power;
 
@@ -114,10 +134,13 @@ function renderBlueairModal(d) {
                     <i class="fas ${t.icon} me-1"></i>${t.label}</button>`;
     }).join('');
 
-    const fanPct = d.fan_speed_pct ?? 0;
+    const fanKey = `ba:${currentDeviceId}:fan`;
+    const brightKey = `ba:${currentDeviceId}:bright`;
+    const fanPct = sliderValue(fanKey, d.fan_speed_pct ?? 0);
+    const bright = sliderValue(brightKey, d.brightness ?? 0);
     const brightMax = caps.brightness_max || 100;
 
-    body.innerHTML = `
+    const drawn = renderAround(body, `
         <div class="mb-3 d-flex justify-content-between align-items-center">
             <div>
                 <h5 class="mb-0">${esc(d.name || d.id)}</h5>
@@ -149,7 +172,9 @@ function renderBlueairModal(d) {
                 <span><i class="fas fa-fan me-1"></i>Fan speed${d.auto ? ' (auto — moving this switches auto off)' : ''}</span>
                 <span id="bamFanLbl">${fanPct}%</span></label>
             <input type="range" class="form-range" id="bamFan" min="0" max="100" step="1"
-                   value="${fanPct}" ${on ? '' : 'disabled'}>
+                   value="${fanPct}" ${on ? '' : 'disabled'} ${sliderAttrs(fanKey, 2)}
+                   oninput="document.getElementById('bamFanLbl').textContent = this.value + '%'"
+                   onchange="window.blueairFan(this.value)">
         </div>` : ''}
         ${toggles ? `
         <div class="mb-3">
@@ -160,12 +185,15 @@ function renderBlueairModal(d) {
         <div class="mb-3">
             <label class="small text-muted mb-1 d-flex justify-content-between" for="bamBright">
                 <span><i class="fas fa-lightbulb me-1"></i>Display brightness</span>
-                <span id="bamBrightLbl">${d.brightness ?? 0}</span></label>
+                <span id="bamBrightLbl">${bright}</span></label>
             <input type="range" class="form-range" id="bamBright" min="0" max="${brightMax}" step="1"
-                   value="${d.brightness ?? 0}">
+                   value="${bright}" ${sliderAttrs(brightKey, 2)}
+                   oninput="document.getElementById('bamBrightLbl').textContent = this.value"
+                   onchange="window.blueairBright(this.value)">
         </div>` : ''}
         <div class="text-muted" style="font-size:0.7rem">
-            Controlled through the Blueair cloud — changes take a few seconds to reach the device.</div>`;
+            Controlled through the Blueair cloud — changes take a few seconds to reach the device.</div>`);
+    if (!drawn) return;     // the old buttons are still there, already wired
 
     body.querySelector('#bamRefresh')?.addEventListener('click',
         () => refreshBlueairModal(d.id, 0));
@@ -173,17 +201,4 @@ function renderBlueairModal(d) {
         () => blueairControl({ power: !on }));
     body.querySelectorAll('[data-ba-toggle]').forEach(b => b.addEventListener('click',
         () => blueairControl({ [b.dataset.baToggle]: b.dataset.baOn !== '1' })));
-
-    const fan = body.querySelector('#bamFan');
-    fan?.addEventListener('input', () => { body.querySelector('#bamFanLbl').textContent = `${fan.value}%`; });
-    fan?.addEventListener('change', () => {
-        const changes = { fan_speed_pct: Number(fan.value) };
-        // A manual speed only sticks with auto mode off.
-        if (d.auto && caps.auto) changes.auto = false;
-        blueairControl(changes);
-    });
-
-    const bright = body.querySelector('#bamBright');
-    bright?.addEventListener('input', () => { body.querySelector('#bamBrightLbl').textContent = bright.value; });
-    bright?.addEventListener('change', () => blueairControl({ brightness: Number(bright.value) }));
 }

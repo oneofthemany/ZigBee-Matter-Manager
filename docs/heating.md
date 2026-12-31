@@ -156,12 +156,12 @@ required_with_margin    =  required_watts × 1.15       (15% headroom)
 required_btu_hr         =  required_with_margin / 0.2931
 ```
 
-If you've entered `installed_watts_at_dt50` for the room's radiator, the sizing module derates it for your actual flow temperature using the derate formula from section 4 above, then compares:
+If you've entered `watts_at_dt50` for the room's radiator, the sizing module derates it for your actual flow temperature using the derate formula from section 4 above, then compares:
 
 | Difference                         | Status        |
 |:-----------------------------------|:--------------|
-| installed < required − 50 W        | `undersized`  |
-| installed > required × 1.5         | `oversized`   |
+| installed < required with margin − 50 W | `undersized`  |
+| installed > required with margin × 2    | `oversized`   |
 | otherwise                          | `adequate`    |
 
 The UI shows this along with a deficit or surplus figure in watts.
@@ -182,6 +182,7 @@ The **per-room tips panel** in the Heating Controller modal runs two rule sets: 
 | No reflective panel, radiator on internal wall       | info     | Smaller gain (~1–3%) but helps TRV responsiveness        |
 | Reflective panel status unknown                      | info     | Prompt to mark it either way                             |
 | Single-panel radiator                                | info     | K2/P+ upgrade in same footprint roughly doubles output   |
+| Dwelling insulation set to `none`                    | warning  | Wall, loft and floor insulation have the biggest impact  |
 | Single-glazed windows                                | warning  | ~4.8 W/m²/K vs ~1.6 for a good double                    |
 | External door in room                                | info     | Check seals; heavy door curtain helps                    |
 | Suspended or wooden floor                            | info     | Under-floor insulation is a fast retrofit payback        |
@@ -197,6 +198,7 @@ The **dashboard-level tips** in `heating_advisor._generate_tips` cover whole-dwe
 - Economy 7 / Agile tariffs → use the off-peak window
 - Boiler < 90% efficient and gas → modern condensing saves ~£150/year
 - Good insulation + fossil boiler → heat pump candidate (BUS grant £7,500)
+- Zones configured, but a heating device is in none of them
 
 ---
 
@@ -205,7 +207,7 @@ The **dashboard-level tips** in `heating_advisor._generate_tips` cover whole-dwe
 The Heating Advisor produces an EPC-style band from:
 
 ```
-annual_kwh          =  UA_total × HDD × 24 / 1000        (HDD ~ 2200 UK average)
+annual_kwh          =  UA_total × HDD × 24 / 1000        (HDD ~ 2200 UK average, scaled 0.8–1.2 by today's outdoor temperature)
 annual_fuel_kwh     =  annual_kwh / boiler_efficiency
 kwh_per_m2_per_yr   =  annual_fuel_kwh / floor_area_m2
 ```
@@ -222,7 +224,7 @@ Where `UA_total` is the whole-dwelling coefficient `U × glazing_factor × floor
 | F    | 125–150     |
 | G    | 150+        |
 
-The headline score is `max(1, min(100, 100 − kWh/m² × 0.6))` which keeps A ≈ 92–100, B ≈ 81–91, etc. The annual cost figure is `annual_fuel_kwh × unit_rate + 365 × standing_charge`.
+The headline score is `max(1, min(100, 100 − kWh/m² × 0.6))` which keeps A ≈ 85–100, B ≈ 70–85, etc. The annual cost figure is `annual_fuel_kwh × unit_rate + 365 × standing_charge`.
 
 These are **estimates, not formal EPCs**. They use SAP-style defaults, not the full BREDEM model an accredited assessor would run. Treat them as directional.
 
@@ -272,6 +274,8 @@ The **Heating Anomaly Watcher** scans every 5 minutes. For each room with a know
 | < 0.5                       | `warning`  | Cooling 2× faster than baseline                          |
 | ≥ 0.5                       | none       | Within normal variation                                  |
 
+The scan also flags slow heating: a recent warm-up whose fitted τ is over 2× the baseline is a `warning`, over 3× `critical` — a blocked radiator, a valve that isn't opening or a cold draught.
+
 Active anomalies surface on the dashboard as "Room X cooling faster than expected" cards. Once the condition resolves (subsequent scans show normal τ), the anomaly moves into a 6-hour history buffer so users can see the "was" card briefly before it drops off.
 
 **Facts before guesses.** A fast cool-down in a room with contact sensors is
@@ -320,12 +324,22 @@ heating:
     type: gas                  # gas | oil | electric | heat_pump
     efficiency_percent: 89
     output_kw: 24
+    flow_temperature_c: 70     # design flow temperature; condensing boilers often 55–65
+    design_outdoor_c: -3.0     # design outdoor temperature for sizing
   comfort:
     min_temp: 18.0
     target_temp: 21.0
     night_setback: 16.0
     preheat_max_minutes: 90
 ```
+
+While the Octopus integration ([energy.md](energy.md)) has a live rate for the
+boiler's fuel, it replaces the manual `tariff:` rates, and a gas boiler's running
+cost comes from the gas meter instead of the estimate. The manual tariff is the
+fallback.
+
+Per-chamber advisor settings are `heating.zones`:
+[chambers.md](chambers.md) § Heating zones.
 
 ### Key constants (non-configurable defaults)
 
@@ -347,7 +361,7 @@ heating:
 
 **"Radiator sizing status is unknown"** — you need both `dimensions` (to compute W/K) and `radiator.watts_at_dt50` (to compare against). Missing either one returns `unknown`.
 
-**"Anomaly watcher never fires"** — it needs a baseline τ. The thermal profile has to produce a measured W/K first, which needs ~10 h of temperature history with at least one clean cool-down window. Give it a day of data after you configure dimensions.
+**"Anomaly watcher never fires"** — it needs a baseline τ. The thermal profile has to produce a measured W/K first, which needs at least 10 temperature samples and one clean cool-down window. Give it a day of data after you configure dimensions.
 
 **"The EPC number looks wrong"** — remember it's a SAP-style estimate using UK average 2200 heating degree-days, not the full BREDEM methodology. It's a relative indicator for seeing whether changes help, not a formal certification.
 
@@ -389,18 +403,16 @@ reads to controller state.
 
 ### Cool-down window thresholds
 
-Two profiles:
+- `LEARN_*` (at least 20 min and 0.3 °C, at most 6 h) decides whether the long
+  telemetry window holds any cool-down worth fitting. The baseline τ is then
+  fitted over the windows of at least 30 min and 0.5 °C (§ Measured W/K), and
+  fits with R² under 0.5 are dropped.
+- The anomaly detector (`detect_fast_cooling`) compares only the most recent
+  window — at least 20 min and 0.3 °C, at most 3 h, R² at least 0.5 — against
+  the baseline.
 
-- `LEARN_*` — fitting baseline τ from the long telemetry window. Deliberately
-  loose, so more candidate windows are accepted and the R² filter in
-  `_fit_newton_cooling` culls the noisy ones. Rooms held near setpoint most of
-  the time still produce enough usable drifts.
-- `ALERT_*` — the anomaly detector (`detect_fast_cooling`), comparing a single
-  recent window against the baseline. Stricter, to avoid false "window open"
-  alarms from small natural drifts.
-
-A heating-state gate rejects windows where too many samples overlap a period
-when heating was active. The tolerance is above zero to cover transient TRV
+In the first of these checks, a heating-state gate rejects windows where too many
+samples overlap a period when heating was active. The tolerance is above zero to cover transient TRV
 cycling at the window boundaries.
 
 ### Windows in the plan-aware path
@@ -427,11 +439,8 @@ heat source.
 `minutes_saved = minutes_without_solar − minutes_with_solar` is also computed,
 so the UI can say "pre-heat: 45 min (solar saving ~10 min)".
 
-When there is no measured τ, one is synthesised from the static model alone:
-`tau = (m·c) / UA`, with `m·c ≈ 3 × (ρ·V·Cp)` per room — the same factor
-`compute_measured` uses. Without floor area, V cannot be estimated directly, so
-it falls back to a typical indoor τ of 3 h. Less accurate, but it keeps a value
-available from day one.
+When there is no measured τ, a typical indoor τ of 3 h is used. Less accurate,
+but it keeps a value available from day one.
 
 ## Solar Gain
 
@@ -482,7 +491,7 @@ On overcast days the beam is negligible but diffuse sky radiation is
 significant:
 
 ```
-Q_diffuse = A × SHGC × diffuse_fraction × shortwave_radiation
+Q_diffuse = A × SHGC × 0.5 × diffuse_fraction × shortwave_radiation
 diffuse_fraction = 0.15 + 0.85 × cloud_fraction
 ```
 
@@ -495,7 +504,7 @@ essentially all of it is diffuse, though the total is lower.
 | --- | --- |
 | `solar_gain_now(room_config, lat, lon, dt_utc, shortwave_wm2, cloud_fraction)` | `float` [W] — instantaneous gain for one room |
 | `solar_gain_window(room_config, lat, lon, start_utc, duration_minutes, shortwave_wm2, cloud_fraction)` | `SolarGainWindow` — average watts + breakdown, used by preheat |
-| `solar_gain_forecast(room_config, lat, lon, start_utc, hourly_shortwave, hourly_cloud_cover)` | `List[SolarGainSample]` — per-hour profile, for scheduling |
+| `solar_gain_forecast(room_config, lat, lon, start_utc, hourly_shortwave_wm2, hourly_cloud_fraction)` | `List[SolarGainSample]` — per-hour profile, for scheduling |
 
 ### Room config
 
@@ -512,8 +521,10 @@ dimensions:
 ```
 
 `facing_deg` is the compass bearing of the wall's outward normal (0 = N,
-90 = E, 180 = S, 270 = W). A wall with no `facing_deg` contributes zero solar
-gain — the function degrades gracefully rather than crashing.
+90 = E, 180 = S, 270 = W). A window's own `facing_deg` (written by the floor
+plan) wins over its wall's; without either, its 8-point `orientation` is used.
+With no bearing at all a window contributes only its diffuse share — the function
+degrades gracefully rather than crashing.
 
 ### Measured solar impact
 

@@ -58,6 +58,15 @@ class CommandRouterMixin:
                         endpoint = ep_id
                         break
 
+            # The form our own HA discovery asks for (covers, climate, numbers, switches).
+            if data.get('command'):
+                command = str(data['command']).lower()
+                if await device.send_command(command, data.get('value'),
+                                             endpoint_id=data.get('endpoint') or endpoint, data=data) is False:
+                    logger.warning(f"[{ieee}] MQTT command refused: {command}")
+                return
+
+            # On/off isn't repeated here: the handler published it, per endpoint.
             optimistic_state = {}
             state = data.get('state')
             brightness = data.get('brightness')
@@ -66,18 +75,13 @@ class CommandRouterMixin:
 
             if state:
                 cmd = 'on' if str(state).upper() == 'ON' else 'off'
-                result = await device.send_command(cmd, endpoint_id=endpoint, data=data)
-                if result:
-                    optimistic_state['state'] = state.upper() if isinstance(state, str) else ('ON' if state else 'OFF')
-                    optimistic_state['on'] = (cmd == 'on')
+                await device.send_command(cmd, endpoint_id=endpoint, data=data)
 
             if brightness is not None:
                 pct = int(brightness / 2.54)
                 result = await device.send_command('brightness', pct, endpoint_id=endpoint)
                 if result:
                     optimistic_state['brightness'] = int(brightness)
-                    optimistic_state['level'] = pct
-                    if brightness > 0: optimistic_state['state'] = 'ON'; optimistic_state['on'] = True
 
             if color_temp is not None:
                 try:

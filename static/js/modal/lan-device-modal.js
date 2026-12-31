@@ -1,11 +1,13 @@
 /**
- * Shelly / ESPHome device modal. Controls come from the device's own `controls`
+ * Shelly / ESPHome / Hue Sync device modal. Controls come from the device's own `controls`
  * list (what its channels can do), readings from its state, so one layout
  * serves both. Reuses the #capModal shell. Backend: modules/lan_devices.py.
  */
 
 import { state } from '../state.js';
 import { escapeHtml } from '../utils.js';
+import { ensureChambers, renderChamberPicker } from '../chambers.js';
+import { dropSlider, holdSlider, onSliderSettled, renderAround, sliderAttrs, sliderValue } from '../slider-hold.js';
 
 // Readings shown when present; a channel suffix (_1, _2) is shown as "· 1".
 const READINGS = [
@@ -45,7 +47,19 @@ function readingsHtml(s) {
 
 function channelState(s, ep, multi) {
     const sfx = multi ? `_${ep}` : '';
-    return { on: s[`on${sfx}`], level: s[`level${sfx}`], position: s[`position${sfx}`] };
+    const mireds = s[`color_temp${sfx}`];
+    return { on: s[`on${sfx}`], brightness: s[`level${sfx}`], position: s[`position${sfx}`],
+             color_temp: mireds ? Math.round(1e6 / mireds) : undefined };
+}
+
+function selectHtml(d, c, ep, multi) {
+    const now = d.state?.[c.command + (multi ? `_${ep}` : '')];
+    const id = `lan_${c.command}_${ep}`;
+    return `<div class="col-12 col-sm-6"><label class="form-label small mb-1" for="${id}">${escapeHtml(c.label)}</label>
+        <select class="form-select form-select-sm lan-select" id="${id}" data-cmd="${escapeHtml(c.command)}" data-ep="${ep}">
+            ${c.options.some(o => o.value === now) ? '' : '<option value="" selected disabled>—</option>'}
+            ${c.options.map(o => `<option value="${escapeHtml(o.value)}" ${o.value === now ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
+        </select></div>`;
 }
 
 function controlsHtml(d) {
@@ -59,20 +73,27 @@ function controlsHtml(d) {
         // Controls are labelled "<channel name> On"; the name set on the device heads the group.
         const named = cs[0]?.label.replace(/ (On|Off|Toggle|Open|Close|Stop|Position|Brightness)$/, '');
         const heading = named && named !== cs[0].label ? named : `Channel ${ep}`;
-        const title = multi ? `<div class="small fw-semibold mb-1">${escapeHtml(heading)}
+        const title = multi || st.on !== undefined ? `<div class="small fw-semibold mb-1">${multi ? escapeHtml(heading) : 'Power'}
             ${st.on === undefined ? '' : `<span class="badge ${st.on ? 'bg-success' : 'bg-secondary'} ms-1">${st.on ? 'on' : 'off'}</span>`}</div>` : '';
-        const buttons = cs.filter(c => c.type !== 'slider').map(c => `
+        const buttons = cs.filter(c => !['slider', 'select'].includes(c.type)).map(c => `
             <button type="button" class="btn btn-sm ${c.command === 'on' ? 'btn-success' : c.command === 'off' ? 'btn-secondary' : 'btn-outline-primary'} lan-cmd"
                 data-cmd="${escapeHtml(c.command)}" data-ep="${ep}">${escapeHtml(c.label.replace(/^.* (?=(On|Off|Toggle|Open|Close|Stop)$)/, ''))}</button>`).join('');
         const sliders = cs.filter(c => c.type === 'slider').map(c => {
-            const cur = c.command === 'brightness' ? st.level : c.command === 'position' ? st.position : undefined;
+            const key = `lan:${d.ieee}:${c.command}:${ep}`;
+            const cur = sliderValue(key, st[c.command]);
+            const kelvin = c.command === 'color_temp';
+            const unit = kelvin ? 'K' : '%';
             const id = `lan_${c.command}_${ep}`;
             return `<label class="form-label small mb-0 mt-2" for="${id}">${escapeHtml(c.label)}
-                    <span class="text-muted" id="${id}_v">${cur ?? ''}</span></label>
+                    <span class="text-muted" id="${id}_v">${cur === undefined ? '—' : cur + unit}</span></label>
                 <input type="range" class="form-range lan-slider" id="${id}" min="${c.min}" max="${c.max}"
-                    value="${cur ?? c.min}" data-cmd="${escapeHtml(c.command)}" data-ep="${ep}">`;
+                    value="${cur ?? c.min}" data-cmd="${escapeHtml(c.command)}" data-ep="${ep}" ${sliderAttrs(key, kelvin ? 100 : 2)}
+                    oninput="document.getElementById('${id}_v').textContent = this.value + '${unit}'"
+                    onchange="window.lanSliderSend(this)">`;
         }).join('');
-        return `<div class="mb-3">${title}<div class="d-flex flex-wrap gap-2">${buttons}</div>${sliders}</div>`;
+        const selects = cs.filter(c => c.type === 'select').map(c => selectHtml(d, c, ep, multi)).join('');
+        return `<div class="mb-3">${title}<div class="d-flex flex-wrap gap-2">${buttons}</div>
+            ${selects ? `<div class="row g-2 mt-1">${selects}</div>` : ''}${sliders}</div>`;
     }).join('');
     const presses = controls.filter(c => c.command === 'press').map(c => `
         <button type="button" class="btn btn-sm btn-outline-secondary lan-cmd" data-cmd="press"
@@ -89,36 +110,51 @@ function render() {
     const online = d.available === false
         ? '<span class="badge bg-danger">offline</span>'
         : d.available ? '<span class="badge bg-success">online</span>' : '<span class="badge bg-secondary">connecting</span>';
-    // Don't reset a slider being dragged.
-    if (body.contains(document.activeElement) && document.activeElement.classList.contains('lan-slider')) return;
-    body.innerHTML = `
+    const drawn = renderAround(body, `
         <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
             ${online}
             <span class="text-muted small">${escapeHtml(d.manufacturer)} ${escapeHtml(d.model || '')} · ${escapeHtml((d.ip_addresses || [])[0] || '')}</span>
         </div>
+        ${d.available === false && d.error ? `<div class="small text-danger mb-3">${escapeHtml(d.error)}</div>` : ''}
         ${readingsHtml(d.state || {})}
-        ${controlsHtml(d)}`;
+        ${controlsHtml(d)}
+        ${renderChamberPicker(d)}`);
+    if (!drawn) return;     // the old buttons are still there, already wired
     body.querySelectorAll('.lan-cmd').forEach(b => b.addEventListener('click', async () => {
         b.disabled = true;
         await send(b.dataset.cmd, b.dataset.value ?? null, Number(b.dataset.ep) || null);
         b.disabled = false;
     }));
-    body.querySelectorAll('.lan-slider').forEach(r => {
-        r.addEventListener('input', () => { const v = document.getElementById(`${r.id}_v`); if (v) v.textContent = r.value; });
-        r.addEventListener('change', () => send(r.dataset.cmd, Number(r.value), Number(r.dataset.ep) || null));
-    });
+    body.querySelectorAll('.lan-select').forEach(s => s.addEventListener('change',
+        () => send(s.dataset.cmd, s.value, Number(s.dataset.ep) || null)));
 }
 
+window.lanSliderSend = r => send(r.dataset.cmd, Number(r.value), Number(r.dataset.ep) || null);
+
+onSliderSettled('lan:', key => { if (openIeee && key.startsWith(`lan:${openIeee}:`)) render(); });
+
 async function send(command, value, endpoint) {
+    const ieee = openIeee;
+    if (['open', 'close', 'stop'].includes(command)) {
+        const key = `lan:${ieee}:position:${endpoint}`;
+        if (command === 'stop') dropSlider(key);
+        else holdSlider(key, command === 'open' ? 100 : 0, 2);
+        render();
+    }
+    const failed = message => {
+        window.toast?.error(message);
+        dropSlider(`lan:${ieee}:`);
+        if (openIeee === ieee) render();
+    };
     try {
         const r = await fetch('/api/device/command', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ieee: openIeee, command, value, endpoint }),
+            body: JSON.stringify({ ieee, command, value, endpoint }),
         });
         const data = await r.json().catch(() => ({}));
-        if (!r.ok || data.success === false) window.toast?.error(data.error || data.detail || `Failed (${r.status})`);
+        if (!r.ok || data.success === false) failed(data.error || data.detail || `Failed (${r.status})`);
     } catch (e) {
-        window.toast?.error(e.message);
+        failed(e.message);
     }
 }
 
@@ -131,6 +167,7 @@ export function openLanDeviceModal(ieee) {
     if (!modalEl) return;
     openIeee = ieee;
     render();
+    ensureChambers().then(() => { if (openIeee === ieee) render(); });
     window.addEventListener('zmm-device-updated', onUpdate);
     modalEl.addEventListener('hidden.bs.modal', () => {
         window.removeEventListener('zmm-device-updated', onUpdate);

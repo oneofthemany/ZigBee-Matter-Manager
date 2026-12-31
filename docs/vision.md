@@ -2,8 +2,9 @@
 
 A sidecar watches the cameras you choose and reports **person**, **vehicle**
 and **animal** as signals on each camera device (`camera::<id>`), so rules,
-notification rules and alarm zones use them like any sensor. Everything runs
-on the hub; no picture leaves it.
+notification rules and alarm zones use them like any sensor, and they can start
+a recorded clip ([recordings.md](recordings.md)). Detection runs on the hub and
+sends no picture off it.
 
 ## Setting up
 
@@ -12,8 +13,8 @@ on the hub; no picture leaves it.
 2. In the app: Cameras → Settings → **Edit** a camera → **Detection** tab → **Detect objects on this
    camera**, and tick what to look for.
 3. The camera device now has `person` / `vehicle` / `animal` (true or false).
-   **Last detection** in the camera list shows the frame behind the latest
-   one, with its box drawn.
+   **Last detection** on the same **Detection** tab shows the frame behind the
+   latest one, with its box drawn.
 
 What each signal covers: `person`; `vehicle` — car, truck, bus, motorcycle,
 bicycle; `animal` — cat, dog, bird, horse, sheep, cow, bear. There is no
@@ -173,8 +174,8 @@ checking a sub-stream: [cameras.md](cameras.md) §Sub-stream for detection.
 | Coral (M.2, Mini PCIe, USB) | TFLite with the Edge TPU delegate |
 | CPU | TFLite, two threads |
 
-If the Coral can't be opened the sidecar falls back to the CPU and says so on
-the Object detection card in the app, with the reason. Intel, AMD, NVIDIA and
+If the Coral can't be opened the sidecar falls back to the CPU and says so
+under **Object detection** in Cameras → Settings, with the reason. Intel, AMD, NVIDIA and
 Hailo hardware is detected (§Hardware) but has no backend yet.
 
 On the M.2 Coral in the reference hub (J3455, Fedora Silverblue), the rootful
@@ -268,7 +269,8 @@ host networking, sharing the app's `data` and `logs` (not `config`). It gets
 the Coral's device node when there is one. The Manager recreates it when the
 app is upgraded or the usable hardware changes, and asks the host for a
 boot-time service like the other sidecars; that unit starts after the Coral
-driver's.
+driver's. The installer runs the Manager only under podman, so a docker install
+has no object detection. The sidecar logs to `logs/vision.log`.
 
 ### Sidecar API
 
@@ -306,7 +308,9 @@ sidecar has none), and clears every object signal if the sidecar goes away.
 
 In the ZMM Manager (`:8001`; actions need the Manager token): `GET /vision`,
 `POST /vision/enable`, `/vision/disable` `{remove?}`, `/vision/restart`,
-`/vision/service` `{action}`.
+`/vision/service` `{action}`; for the hardware, `GET /host/accelerators`,
+`POST /host/coral/driver` `{action}` (`install`, `remove` or `check`) and
+`POST /host/coral/throttle` `{celsius}`.
 
 ## Not yet
 

@@ -17,6 +17,8 @@ import { applyPollResult, applyDeviceOp } from './modal/device-settings.js';
 import { updateInterviewBadge } from './interview-status-badge.js';
 import { onDeviceJoined, onInterviewStatusUpdate, onJoinProgress, onJoinOp } from './join-progress.js';
 
+import { dropSocket, socketLiveness, watchLiveness } from './ws-liveness.js';
+
 const log = zmmLog('websocket');
 
 /**
@@ -53,14 +55,39 @@ export function wsWatch(topic, on) {
     _sendWatch(topic, on);
 }
 
+// Only while signed in, or mid first-run setup, where the wizard runs
+// anonymously but needs the WS for live coordinator-scan progress (the server
+// allows LAN clients while no admin user exists yet).
+const _mayConnect = () => !!((window.zmmAuth && window.zmmAuth.whoami()) || window._setupWizardActive);
+
+const _liveness = socketLiveness(
+    () => {
+        if (state.socket?.readyState === WebSocket.OPEN) state.socket.send('{"type":"ping"}');
+    },
+    () => {
+        if (!_mayConnect()) return;
+        log.warn('No answer from the hub: reconnecting');
+        dropSocket(state.socket);
+        state.socket = null;
+        setConnectionStatus(false);
+        initWS();
+    });
+let _livenessWatched = false;
+
 /**
  * Initialize WebSocket connection
  */
 export function initWS() {
+    if (!_livenessWatched) {
+        _livenessWatched = true;
+        watchLiveness(_liveness);
+    }
+    _liveness.connecting();
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     state.socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
     state.socket.onopen = () => {
+        _liveness.heard();
         setConnectionStatus(true);
         for (const t of _watching) _sendWatch(t, true);
 
@@ -81,18 +108,15 @@ export function initWS() {
         updateHAStatus("unknown");
         state.socket = null;  // ← clear so the auth-gated reconnect can fire
 
-        // Only reconnect if still authenticated — or mid first-run setup,
-        // where the wizard runs anonymously but needs the WS for live
-        // coordinator-scan progress (the server allows LAN clients while no
-        // admin user exists yet).
-        if ((window.zmmAuth && window.zmmAuth.whoami()) || window._setupWizardActive) {
-            setTimeout(initWS, 3000);
-        }
+        // The page being shown again may have reconnected in the meantime.
+        if (_mayConnect()) setTimeout(() => { if (!state.socket) initWS(); }, 3000);
     };
 
     state.socket.onmessage = (event) => {
+        _liveness.heard();
         try {
             const msg = JSON.parse(event.data);
+            if (msg.type === 'pong') return;
 
             if (state.isRestarting && msg.type === "log") {
                 window.location.reload();

@@ -144,6 +144,14 @@ class _Ladder(NamedTuple):
 LADDER_CAST = _Ladder(STREAM_SLEW_FAST_THRESH_S, STREAM_JUMP_MIN_S, 0.010)
 # ~2σ of the receiver's clock sync, the noise floor of its DAC reports.
 LADDER_RECEIVER = _Ladder(0.004, 0.050, 0.001)
+# Readings averaged before a correction below the step, from the device's own
+# report noise: some sensors are worse than the ladder is sized for, and three
+# of their readings cross its threshold by chance (open-zone.md §7.1).
+STREAM_NOISE_QUIET_S = 0.018     # up to this, three readings are enough
+STREAM_AVG_NOISE_S = 0.0125      # noise an average is brought down to
+STREAM_AVG_MAX_POLLS = 15
+STREAM_NOISE_POLLS = 40          # readings the noise is estimated from
+STREAM_NOISE_MIN_POLLS = 20
 STREAM_FIT_MIN_POINTS = 8        # polls needed before the drift fit runs
 STREAM_FIT_MAX_POINTS = 360      # ≈20 min of polls
 STREAM_FIT_APPLY_SPAN_S = 60.0   # shorter baselines are all noise — hold off
@@ -491,7 +499,11 @@ class _Stream:
         self.slew_hold_until: float = 0.0
         self.slew_s: float = 0.0     # pending offset to slew away (s, >0 =
         self.moved_s: float = 0.0
-        self.err_hist: List[float] = []   # last 3 poll errors (median filter)
+        self.err_hist: List[float] = []   # recent poll errors, newest last
+        # Changes between successive free-running lags: the sensor's noise,
+        # clear of the loop's own moves. Kept across reloads.
+        self.noise_hist: deque = deque(maxlen=STREAM_NOISE_POLLS)
+        self.noise_prev: Optional[float] = None
         self.acquired: bool = False
         # Rejoining under silence (_join_gain): when the hold began, and
         # when its fade-in did.
@@ -529,6 +541,26 @@ class _Stream:
     def ladder(self) -> "_Ladder":
         """Thresholds for this device's sensor, which its transport decides."""
         return LADDER_RECEIVER if self.transport == "ws" else LADDER_CAST
+
+    def note_noise(self, free_lag: float) -> None:
+        """Take one lag reading with the deliberate moves added back."""
+        if self.noise_prev is not None:
+            self.noise_hist.append(abs(free_lag - self.noise_prev))
+        self.noise_prev = free_lag
+
+    def readings_needed(self) -> int:
+        """How many readings a correction below the step is decided on."""
+        n = len(self.noise_hist)
+        if n < STREAM_NOISE_MIN_POLLS:
+            return 3
+        # Without the largest fifth, so a bad reading does not count as noise;
+        # 1.27 takes that mean to one reading's sigma.
+        kept = sorted(self.noise_hist)[:int(n * 0.8)]
+        noise = 1.27 * sum(kept) / len(kept)
+        if noise <= STREAM_NOISE_QUIET_S:
+            return 3
+        return min(round(3 * (noise / STREAM_AVG_NOISE_S) ** 2),
+                   STREAM_AVG_MAX_POLLS)
 
 
 def _lock_label(lock: dict) -> str:
@@ -2544,10 +2576,18 @@ class OpenZone:
                                 "drift_ppm": round(st.rate_ppm)}
                     batch.append(self._sample_row(st, "poll", lag=lag,
                                                   error=error))
-                    st.err_hist = (st.err_hist + [error])[-3:]
-                    med3 = self._median(st.err_hist)
+                    st.note_noise(lag + st.moved_s)
+                    st.err_hist = (st.err_hist + [error])[
+                        -max(3, STREAM_AVG_MAX_POLLS):]
+                    last3 = st.err_hist[-3:]
+                    med3 = self._median(last3)
                     residual = med3 - st.slew_s
                     lad = st.ladder
+                    # Only corrections below the step are averaged: a real jump
+                    # stands clear of the noise and must not wait.
+                    need = st.readings_needed()
+                    med = (med3 if need == 3
+                           else self._median(st.err_hist[-need:]))
                     jump_min = lad.jump if st.acquired else lad.fast
                     if not st.acquired and len(st.err_hist) >= 2 \
                             and abs(med3) <= lad.fast:
@@ -2558,9 +2598,9 @@ class OpenZone:
                         # interruptions accumulate over a session and re-align
                         # the zone for faults already fixed.
                         st.reloads_since_align = 0
-                    concordant = (len(st.err_hist) >= 3
-                                  and min(abs(e) for e in st.err_hist) > jump_min
-                                  and min(st.err_hist) * max(st.err_hist) > 0)
+                    concordant = (len(last3) >= 3
+                                  and min(abs(e) for e in last3) > jump_min
+                                  and min(last3) * max(last3) > 0)
                     # An offset with no timeline in front of it is not made
                     # reachable by a third reading, and waiting for one costs
                     # two polls of audible double-playback. Two same-signed
@@ -2654,12 +2694,15 @@ class OpenZone:
                                     f"timeline than the reader can reach")
                     elif (time.monotonic() < st.slew_hold_until
                           or abs(st.slew_s) > lad.fast
-                          or len(st.err_hist) < 2):
+                          or len(st.err_hist) < (2 if need == 3 else need)
+                          # The step's vote is one poll away; a slew issued
+                          # now would hold it off for its whole drain.
+                          or (need > 3 and abs(med3) > lad.jump)):
                         self._pll_update(st, lag)
-                    elif abs(med3) > lad.fast:
-                        fresh = abs(med3 - st.slew_s) > lad.fresh
+                    elif abs(med) > lad.fast:
+                        fresh = abs(med - st.slew_s) > lad.fresh
                         # Ceiling keeps the jump rung armed (§A.4).
-                        st.slew_s = max(-lad.jump, min(lad.jump, med3))
+                        st.slew_s = max(-lad.jump, min(lad.jump, med))
                         st.slew_ppm = STREAM_SLEW_FAST_PPM
                         if fresh:
                             # Nothing may re-decide until this has actually
@@ -2672,16 +2715,16 @@ class OpenZone:
                             logger.info(f"Sync stream slew {st.name}: "
                                         f"{st.slew_s * 1000:+.0f} ms @ "
                                         f"{STREAM_SLEW_FAST_PPM:.0f} ppm"
-                                        + (f" (of {med3 * 1000:+.0f} ms —"
+                                        + (f" (of {med * 1000:+.0f} ms —"
                                            " excess left for resync)"
-                                           if abs(med3) > lad.jump
+                                           if abs(med) > lad.jump
                                            else ""))
                         self._pll_update(st, lag)
                     else:
                         # Inside the sensor's own noise: whatever the last step
                         # was aimed at is gone, so it is not evidence about the
                         # next one.
-                        st.slew_s = med3
+                        st.slew_s = med
                         st.slew_ppm = STREAM_SLEW_GENTLE_PPM
                         st.futile_steps = 0
                         st.last_step_error = None
@@ -2747,6 +2790,32 @@ class OpenZone:
             pass
         except Exception as e:
             logger.debug(f"Sync spectrum feed stopped: {e}")
+
+    async def hearing(self, ahead_s: float, frames: int) -> Optional[np.ndarray]:
+        """The frames the speakers play from ahead_s from now, for an observer; None when there are none.
+        A coroutine so ZoneLoop runs it on this loop, the only one that may read the ring (§A.1)."""
+        src = self._source
+        if not self.running or self._preroll or src is None:
+            return None
+        lag = self._target_lag if self._target_lag is not None else getattr(src, "delay_s", 0.0)
+        n0 = int((time.monotonic() - self._epoch - lag + ahead_s) * RATE)
+        return src.peek(n0, frames) if n0 >= max(0, src.earliest_sample()) else None
+
+    async def served(self, after: Optional[int], past_s: float, frames: int):
+        """(first sample, frames, the sample being heard, where the track begins): sound for an observer that
+        works ahead of the speakers. Only what a device was already sent, which no skip or crossfade can
+        change. after: the sample to go on from, or None to begin past_s before what is heard. On this loop,
+        as `hearing`."""
+        src = self._source
+        if not self.running or self._preroll or src is None:
+            return None
+        lag = self._target_lag if self._target_lag is not None else getattr(src, "delay_s", 0.0)
+        heard = int((time.monotonic() - self._epoch - lag) * RATE)
+        first = max(0, src.earliest_sample(), heard - int(past_s * RATE) if after is None else after)
+        head = self._reader_head()
+        n = min(frames, int(heard if head is None else max(head, heard)) - first)
+        origin = getattr(src, "item_origin_s", lambda: None)()
+        return first, src.peek(first, n) if n > 0 else None, heard, None if origin is None else round(origin * RATE)
 
     def _sample_row(self, st: _Stream, kind: str, lag: Optional[float] = None,
                     error: Optional[float] = None) -> dict:

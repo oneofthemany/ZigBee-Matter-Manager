@@ -74,6 +74,10 @@ FAVOURITE_IDS_TYPES = {"TRACK": "track", "ALBUM": "album",
                        "ARTIST": "artist", "PLAYLIST": "playlist"}
 
 
+class TidalLoginError(Exception):
+    """Why a Tidal login could not start; the message is shown to the user."""
+
+
 def _http_status(exc) -> Optional[int]:
     """HTTP status behind a tidalapi failure, or None.
 
@@ -297,10 +301,21 @@ class TidalAccount:
             logger.warning(f"Tidal session persist failed for {self.username}: {e}")
 
     # Login (web flow)
-    async def login_start(self) -> Optional[str]:
-        if not self._available or not self._session:
-            return None
-        login, future = await asyncio.to_thread(self._session.login_oauth)
+    async def login_start(self) -> str:
+        """Start the device-link flow and return the link to open.
+
+        Raises TidalLoginError, whose message is fit to show the user."""
+        if not self._available:
+            raise TidalLoginError("Tidal unavailable: tidalapi is not installed")
+        if self._session is None:
+            # An account made by linking was never loaded at startup.
+            await self.load()
+        if self._session is None:
+            raise TidalLoginError("Tidal session could not be created — see the log")
+        try:
+            login, future = await asyncio.to_thread(self._session.login_oauth)
+        except Exception as e:
+            raise TidalLoginError(f"Tidal did not start the login: {e}") from e
         link = getattr(login, "verification_uri_complete", "")
         self._login_link = link if link.startswith("http") else f"https://{link}"
         self._login_future = future

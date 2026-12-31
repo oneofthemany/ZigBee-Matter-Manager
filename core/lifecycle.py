@@ -33,6 +33,10 @@ class DeviceLifecycleMixin:
             asyncio.create_task(self._kick_banned_device(device))
             return
 
+        # Radios without a join audit report a join only here.
+        from modules import mesh_watch
+        mesh_watch.joined(ieee)
+
         if ieee in self.devices:
             # zigpy re-fires device_joined when a device retransmits its join
             # request — normal network chatter. Kept at warning: error() would trip
@@ -158,6 +162,11 @@ class DeviceLifecycleMixin:
     def device_initialized(self, device: zigpy.device.Device):
         """Called when a device is fully initialised."""
         ieee = str(device.ieee)
+        # zigpy interviews a refused device that is still leaving, and says so here only.
+        if getattr(self, 'ban_manager', None) and self.ban_manager.is_banned(ieee):
+            logger.warning(f"[{ieee}] refused device finished its interview: removing it")
+            asyncio.create_task(self._kick_banned_device(device))
+            return
         logger.info(f"Device initialised: {ieee}")
 
         if not hasattr(self, 'state_cache'):
@@ -251,7 +260,7 @@ class DeviceLifecycleMixin:
                 # The entry's rows first, so they get the reporting table's slots;
                 # handler configure after, so it still wins a conflict.
                 await apply_entry_reporting(zdev)
-                await zdev.configure()
+                done = await zdev.configure()
 
                 # Before MQTT announce so the capability set reaches discovery, and
                 # before poll() so friendly keys are in the first snapshot. Idempotent.
@@ -262,6 +271,7 @@ class DeviceLifecycleMixin:
 
                 self._emit_sync("join_progress", {"ieee": ieee, "stage": "polling"})
                 await zdev.poll()
+                return done
 
             # Observed like a Maintenance action: "ready" carries what the
             # device actually took (docs/device-ops.md).
@@ -376,6 +386,9 @@ class DeviceLifecycleMixin:
                     changed_data = {**changed_data, **extras}
                     # Keep state authoritative so the next diff is correct.
                     zha_device.state.update(extras)
+                    # full_state marks a republish of cached state, not a report.
+                    if full_state is None:
+                        zha_device.note_temperature(extras)
         except Exception as e:
             logger.debug(f"[{zha_device.ieee}] Profile transform failed: {e}")
 
@@ -475,13 +488,21 @@ class DeviceLifecycleMixin:
             safe_mqtt_payload.pop(key, None)
 
         # Fix multi-endpoint state
+        mqtt_only = {}
         endpoint_state_keys = [k for k in safe_mqtt_payload.keys()
                                if k.startswith('state_') and k[6:].isdigit()]
         if endpoint_state_keys and endpoint_id is not None:
             endpoint_state_key = f"state_{endpoint_id}"
             if endpoint_state_key in safe_mqtt_payload:
-                safe_mqtt_payload['state'] = safe_mqtt_payload[endpoint_state_key]
-                safe_mqtt_payload['on'] = safe_mqtt_payload.get(f"on_{endpoint_id}", False)
+                mirrored = {'state': safe_mqtt_payload[endpoint_state_key]}
+                if f"on_{endpoint_id}" in safe_mqtt_payload:
+                    mirrored['on'] = safe_mqtt_payload[f"on_{endpoint_id}"]
+                from modules.endpoint_kind import primary_onoff_endpoint
+                if endpoint_id == (primary_onoff_endpoint(zha_device) or endpoint_id):
+                    safe_mqtt_payload.update(mirrored)
+                elif device_caps and device_caps.has_capability('light'):
+                    # HA's light entities of one device share the bare keys.
+                    mqtt_only = mirrored
 
         if 'state' in safe_mqtt_payload and isinstance(safe_mqtt_payload['state'], (int, float)):
             del safe_mqtt_payload['state']
@@ -512,7 +533,7 @@ class DeviceLifecycleMixin:
             safe_name = self.get_safe_name(ieee)
             mqtt_qos = qos
             asyncio.create_task(
-                self.mqtt.publish(safe_name, json.dumps(safe_mqtt_payload),
+                self.mqtt.publish(safe_name, json.dumps({**safe_mqtt_payload, **mqtt_only}),
                                   ieee=ieee, qos=mqtt_qos, retain=True)
             )
 

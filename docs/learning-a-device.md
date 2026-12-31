@@ -20,8 +20,8 @@ You do not need to know anything about Zigbee to do this.
 
 ## The simple way
 
-Open the device, go to the **Identity** tab and press **Learn this device**.
-The **Simple** view lists only the steps you need, in order. Work down it:
+Open the device, go to **Advanced → Device definition → Identity** and press
+**Learn this device**. The **Simple** view lists only the steps you need, in order. Work down it:
 
 1. **Find everything.** Press the device's button if it runs on batteries,
    then **Start**. ZMM asks the device what it has, reads every value, and
@@ -44,9 +44,9 @@ The **Simple** view lists only the steps you need, in order. Work down it:
    for example `absence delay: 30, sensitivity: 2`. ZMM finds where each is
    kept and offers it as a setting. Where two of the device's values match
    the same number, it lists both instead of guessing.
-4. **Review & save.** ZMM shows what saving will change. Press **Save**. It
-   applies to every device of this model on your system. **Roll back my
-   profile**, in the same place, undoes the last save.
+4. **Review & save.** ZMM shows what saving will change. Press **Save as my
+   profile**. It applies to every device of this model on your system. **Roll
+   back my profile**, in the same place, undoes the last save.
 
 That is all most people need.
 
@@ -57,7 +57,9 @@ That is all most people need.
 - **Settings** in the device's **Overview → Configuration**, under **Device
   Settings**. Ones that have a name are under **Named**. Everything else the
   device lets you change is under **Unnamed**, labelled by its code until
-  something names it: you can still change it there.
+  something names it. You can leave those alone; they need no action. A few
+  named ones show a value but no control, because setting them from ZMM would
+  work against it.
 - The battery level, wherever the device keeps it.
 
 Saving in Configuration only sends the settings you changed.
@@ -165,8 +167,10 @@ shows under its name, a setting under Device Settings.
 
 Only the values the device sends by itself are listed
 at first; tick the box to see the ones it only lists, usually the maker's
-internals. To find which is which, change one in Configuration → Unnamed and
-watch what the device does, or use *Values I know*.
+internals. To find which is which, use *Values I know*, or look the device up
+in its maker's or another project's published list. Changing one in
+Configuration → Unnamed to see what happens can upset the device, so note its
+old value first and do it only on a device you can afford to set up again.
 
 Blob tags are values some makers (Aqara) pack into one status report. The
 table lists every tag the device has sent with its last value, so you can

@@ -8,6 +8,7 @@ import time
 from typing import Dict, Any, List, Optional
 from modules.error_handler import with_retries
 from modules.packet_stats import packet_stats
+from modules.hue_music import before_command
 
 logger = logging.getLogger("device.commands")
 
@@ -169,6 +170,10 @@ class DeviceCommandExecutorMixin:
                 if value.replace('.', '').replace('-', '').isdigit():
                     value = float(value) if '.' in value else int(value)
 
+            if await before_command(self.ieee, command, value):
+                self.update_state({"brightness": int(value)}, endpoint_id=endpoint_id)
+                return True
+
             def get_handler(cid):
                 if endpoint_id:
                     if (endpoint_id, cid) in self.handlers: return self.handlers[(endpoint_id, cid)]
@@ -179,36 +184,24 @@ class DeviceCommandExecutorMixin:
             success = False
 
             if has_cap('light') or has_cap('switch'):
+                # On/off and brightness: the handler publishes what the device
+                # accepted, under its endpoint's keys.
                 if command in ['on', 'off', 'toggle']:
                     h = get_handler(0x0006)
                     if h:
                         if command == 'on':
-                            await h.turn_on()
-                            optimistic_state['state'] = 'ON'
-                            optimistic_state['on'] = True
+                            success = await h.turn_on()
                         elif command == 'off':
                             transition = data.get('transition') if data else None
                             transition_time = int(transition * 10) if transition else None
-                            await h.turn_off(transition_time=transition_time)
-                            optimistic_state['state'] = 'OFF'
-                            optimistic_state['on'] = False
+                            success = await h.turn_off(transition_time=transition_time)
                         else:
-                            await h.toggle()
-                            current = self.state.get('on', False)
-                            optimistic_state['state'] = 'OFF' if current else 'ON'
-                            optimistic_state['on'] = not current
-                        success = True
+                            success = await h.toggle()
 
                 elif command == 'brightness' and value is not None:
                     h = get_handler(0x0008)
                     if h:
-                        await h.set_brightness_pct(int(value))
-                        optimistic_state['brightness'] = int(value * 2.54) if value <= 100 else int(value)
-                        optimistic_state['level'] = int(value) if value <= 100 else int(value / 2.54)
-                        if value > 0:
-                            optimistic_state['state'] = 'ON'
-                            optimistic_state['on'] = True
-                        success = True
+                        success = await h.set_brightness_pct(int(value))
 
                 elif command == 'color_temp' and value is not None:
                     h = get_handler(0x0300)
@@ -318,7 +311,7 @@ class DeviceCommandExecutorMixin:
                     await h.identify(5)
                     success = True
 
-            if not success and (has_cap('cover') or command in ['open', 'close', 'stop', 'position']):
+            if not success and command in ['open', 'close', 'stop', 'position']:
                 h = get_handler(0x0102)
                 if h:
                     if command == 'open':

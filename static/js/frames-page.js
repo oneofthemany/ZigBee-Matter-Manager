@@ -17,6 +17,8 @@ import {
     frameToggleChamber, frameToggleKind, frameToggleDevice, frameMoveDevice,
     frameAddTab, frameRenameTab, frameRemoveTab, frameMoveTab, frameToggleTabGroup,
 } from './frames.js';
+import { dropSocket, socketLiveness, watchLiveness } from './ws-liveness.js';
+import { noteReported } from './device-readings.js';
 
 // frames.js renders inline onclick= handlers, so its callbacks must be globals
 // here exactly as main.js does for the dashboard.
@@ -47,6 +49,7 @@ const LAST_DEVICES_KEY = 'zmm.frames.lastDevices';
 function adoptDevices(devices) {
     state.devices = devices;
     state.deviceCache = Object.fromEntries(devices.map(d => [d.ieee, d]));
+    for (const d of devices) noteReported(d.ieee, d.state);
 }
 
 async function loadDevices() {
@@ -110,6 +113,15 @@ function setConnected(ok) {
     el.title = ok ? 'Live' : 'Reconnecting…';
 }
 
+const liveness = socketLiveness(
+    () => { if (socket?.readyState === WebSocket.OPEN) socket.send('{"type":"ping"}'); },
+    () => {
+        clearTimeout(reconnectTimer);
+        dropSocket(socket);
+        setConnected(false);
+        initWS();
+    });
+
 /**
  * A websocket that only cares about device state.
  *
@@ -118,10 +130,12 @@ function setConnected(ok) {
  * has no logs, no packet flow, no pairing UI.
  */
 function initWS() {
+    liveness.connecting();
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
     socket.onopen = () => {
+        liveness.heard();
         reconnectDelay = 1000;
         setConnected(true);
         // Updates sent while the socket was down are never replayed.
@@ -130,6 +144,7 @@ function initWS() {
     };
 
     socket.onmessage = ev => {
+        liveness.heard();
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
 
@@ -138,12 +153,12 @@ function initWS() {
             const dev = state.deviceCache[ieee];
             if (!dev) return;
             dev.state = { ...dev.state, ...data };
+            noteReported(ieee, data);
             if (data.available !== undefined) dev.available = data.available;
             if (data.last_seen) dev.last_seen_ts = data.last_seen;
             framesHandleDeviceUpdate(ieee);
         } else if (msg.type === 'device_list' && Array.isArray(msg.data)) {
-            state.devices = msg.data;
-            state.deviceCache = Object.fromEntries(msg.data.map(d => [d.ieee, d]));
+            adoptDevices(msg.data);
             loadFrame();
         }
     };
@@ -212,6 +227,7 @@ async function start() {
     if (drawn.value) renderFrame();
     initWS();
     document.addEventListener('visibilitychange', onVisible);
+    watchLiveness(liveness);
     // Header presence badge — same gating as the manager (main.js).
     if (window.initPresenceBadge) window.initPresenceBadge();
 }

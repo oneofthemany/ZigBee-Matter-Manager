@@ -47,8 +47,12 @@ class BanningMixin:
         ieee = str(device.ieee)
         try:
             logger.info(f"[{ieee}] Sending leave request to banned device...")
-            await device.zdo.leave()
-            logger.info(f"[{ieee}] Leave request sent successfully")
+            reply = await device.zdo.leave()
+            status = reply[0] if isinstance(reply, (list, tuple)) and reply else reply
+            if status in (None, 0):
+                logger.info(f"[{ieee}] Leave request accepted")
+            else:
+                logger.warning(f"[{ieee}] would not leave ({status}): refused again if it returns")
         except Exception as e:
             logger.warning(f"[{ieee}] Leave request failed (device may have already left): {e}")
 

@@ -7,9 +7,10 @@ import { state } from './state.js';
 import { escapeHtml } from './utils.js';
 import { renamePrompt } from './actions.js';
 import { hasCluster } from './modal/config.js';
+import { onSliderSettled, renderAround } from './slider-hold.js';
 import { renderChamberPicker, ensureChambers } from './chambers.js';
 import { renderOverviewTab, refreshOverview, saveConfig } from './modal/overview.js';
-import { renderControlTab, updateControlValues, refreshHeatingManaged } from './modal/control.js';
+import { renderControlTab, refreshHeatingManaged } from './modal/control.js';
 import { renderBindingTab } from './modal/binding.js';
 import { renderCapsTab } from './modal/clusters.js';
 import { renderAutomationTab, initAutomationTab } from './modal/automation.js';
@@ -252,6 +253,53 @@ export async function openDeviceModal(d) {
     });
 }
 
+const FIELD = 'select, textarea, input:not([type="range"], [type="checkbox"], [type="radio"])';
+let behind = false;        // a tab sat out an update because of an edit
+let pointerDown = false;
+
+const changed = el => (el.options
+    ? [...el.options].some(o => o.selected !== o.defaultSelected) && el.selectedIndex > 0
+    : el.value !== el.defaultValue);
+
+/** A redraw would lose what is being entered in `tab`. `form`: a changed field
+ *  counts until it is sent, not only while it has focus. */
+function beingEdited(tab, form = false) {
+    const el = document.activeElement;
+    const busy = (!!el?.matches?.(FIELD) && tab.contains(el))
+        || (form && [...(tab.querySelectorAll?.(FIELD) || [])].some(changed));
+    if (busy) behind = true;
+    return busy;
+}
+
+function redrawOpen() {
+    refreshModalState(state.deviceCache[state.currentDeviceIeee]);
+}
+
+function catchUp() {
+    if (!behind) return;
+    behind = false;
+    redrawOpen();
+}
+
+onSliderSettled('dev:', key => {
+    if (key.startsWith(`dev:${state.currentDeviceIeee}:`)) redrawOpen();
+});
+
+document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+for (const type of ['pointerup', 'pointercancel']) {
+    // After the click: a redraw before it would take the button away.
+    document.addEventListener(type, () => { pointerDown = false; setTimeout(catchUp, 0); }, true);
+}
+document.addEventListener('focusout', e => {
+    const tab = e.target.matches?.(FIELD) && e.target.closest('#capModalBody .tab-pane');
+    if (tab && !pointerDown && !tab.contains(e.relatedTarget)) setTimeout(catchUp, 0);
+});
+// These send as they change, so the edit is over though the focus stays. An
+// Aqara source only fills in the field beside it.
+document.addEventListener('change', e => {
+    if (e.target.matches?.('#tab-control select[onchange]:not([id^="aq-src-"]), #tab-control input[type="color"]')) e.target.blur();
+});
+
 export function refreshModalState(device) {
     if (!device) return;
     const isZigbee = !device.protocol || device.protocol === 'zigbee';
@@ -272,38 +320,27 @@ export function refreshModalState(device) {
     const overviewTab = document.getElementById('tab-overview');
     if (overviewTab) refreshOverview(overviewTab, device);
 
-    // Control — preserve active slider drag
+    // Control — around a slider in use, and never over a field being filled in
     const controlTab = document.getElementById('tab-control');
-    if (controlTab) {
-        const sliderActive =
-            state.controlInteractionActive &&
-            document.querySelector(
-                '#tab-control input[type="range"]:active, ' +
-                '#tab-control input[type="range"]:focus'
-            );
-        if (sliderActive) {
-            updateControlValues(device);
-        } else {
-            controlTab.innerHTML =
-                (!isZigbee ? renderMatterEventsTab(device) : '') +
-                renderControlTab(device);
-            if (hasCluster(device, 0x0201)) bindScheduleEvents(device.ieee);
-        }
+    if (controlTab && !beingEdited(controlTab)) {
+        const drawn = renderAround(controlTab,
+            (!isZigbee ? renderMatterEventsTab(device) : '') + renderControlTab(device));
+        if (drawn && hasCluster(device, 0x0201)) bindScheduleEvents(device.ieee);
     }
 
     // Binding
     const bindingTab = document.getElementById('tab-binding');
-    if (bindingTab) bindingTab.innerHTML = renderBindingTab(device);
+    if (bindingTab && !beingEdited(bindingTab, true)) bindingTab.innerHTML = renderBindingTab(device);
 
     // Clusters
     const capsTab = document.getElementById('tab-caps');
-    if (capsTab) {
+    if (capsTab && !beingEdited(capsTab, true)) {
         capsTab.innerHTML = isZigbee ? renderCapsTab(device) : renderMatterClustersTab(device);
     }
 
     // OTA
     const otaTab = document.getElementById('tab-ota');
-    if (otaTab) otaTab.innerHTML = renderOTATab(device);
+    if (otaTab && !beingEdited(otaTab)) otaTab.innerHTML = renderOTATab(device);
 
 }
 

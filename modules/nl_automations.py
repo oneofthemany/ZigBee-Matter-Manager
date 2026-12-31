@@ -711,13 +711,11 @@ class NLAutomationParser:
             else:
                 command = "brightness"
         if command == "brightness":
-            if pm:
-                value = round(int(pm.group(1)) / 100 * 254)
-            elif num:
-                value = int(num.group(1))
-            else:
-                value = 254
-            value = max(0, min(254, value))
+            # A device takes a percentage; a group takes 0-254, so "%" is scaled for it.
+            asked = int(pm.group(1)) if pm else int(num.group(1)) if num else 100
+            value = max(0, min(100, asked))
+            group_value = (round(value * 2.54) if pm or not num
+                           else max(0, min(254, asked)))
         elif command == "color_temp":
             value = int(num.group(1)) if num else 370
         elif command == "position":
@@ -731,7 +729,8 @@ class NLAutomationParser:
             step = {"type": "command", "target_ieee": dev["ieee"],
                     "command": command}
             if value is not None:
-                step["value"] = value
+                step["value"] = (group_value if command == "brightness" and dev["is_group"]
+                                 else value)
             endpoint_id = self._command_endpoint(dev, command)
             if endpoint_id is not None:
                 step["endpoint_id"] = endpoint_id

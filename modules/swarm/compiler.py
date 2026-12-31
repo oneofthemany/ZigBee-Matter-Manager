@@ -211,6 +211,9 @@ class _Context:
             step = step_of(inside[0] if inside else _members(fill)[0])
             step["target_ieee"] = group["id"]
             step["endpoint_id"] = None
+            # A device takes brightness as a percentage; a group takes 0-254.
+            if step.get("command") == "brightness" and isinstance(step.get("value"), (int, float)):
+                step["value"] = round(step["value"] * 2.54)
             out.append(step)
         out.extend(step_of(m) for m in rest)
         if len(out) > PARALLEL_AFTER:

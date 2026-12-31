@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-PY_MODULES = ["test_parsers", "test_ports", "test_manager", "test_routes"]
+PY_MODULES = ["test_parsers", "test_ports", "test_manager", "test_browser", "test_routes"]
 
 
 def main() -> int:

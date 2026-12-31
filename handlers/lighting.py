@@ -224,6 +224,7 @@ class ColorClusterHandler(ClusterHandler):
         # Color Temperature
         elif attrid == self.ATTR_COLOR_TEMP:
             updates["color_temp"] = value
+            updates[f"color_temp_{self.endpoint.endpoint_id}"] = value
             updates["color_temperature_mireds"] = value
             # Calculate and store Kelvin too
             if value and value > 0:
@@ -329,7 +330,8 @@ class ColorClusterHandler(ClusterHandler):
             "color_temperature": kelvin,
             "color_temp_kelvin": kelvin,
             "color_temperature_mireds": mireds,
-            "color_temp": mireds
+            "color_temp": mireds,
+            f"color_temp_{self.endpoint.endpoint_id}": mireds,
         })
 
     async def set_hue_sat(self, hue: int, saturation: int, transition_time: int = 10):

@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 import asyncio
 import zigpy.types as t
 
+from modules import device_ops
 from .base import ClusterHandler, device_temperature_c, discover_attribute_ids, register_handler
 
 # ZCL data-type IDs for raw writes that bypass cluster schema lookup
@@ -755,8 +756,8 @@ class AqaraManufacturerCluster(ClusterHandler):
         await self._learn_supported()
 
         if hasattr(self.device, 'hvac'):
-            # Best-effort: a sleeping device times out and retries next configure
-            # cycle. Swallowed so one failed write cannot abort the whole device
+            # Best-effort: a sleeping device's timeout is recorded as a missed step
+            # and retried at its next wake. Swallowed so one failed write cannot abort the whole device
             # config — the controller can still drive it via 0x0201 setpoints.
             for attr_id, value, label in (
                     (self.ATTR_PRESET, 0, "preset=manual"),
@@ -999,6 +1000,7 @@ class AqaraManufacturerCluster(ClusterHandler):
                 f"[{self.device.ieee}] Write 0x{attr_id:04X} exception: "
                 f"{type(e).__name__}: {e}"
             )
+            device_ops.step_missed(f"Write 0x{attr_id:04X}", e)
             return False
 
         # Unwrap [[Record, ...]] -> [Record, ...] etc.

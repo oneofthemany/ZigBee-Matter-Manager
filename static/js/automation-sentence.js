@@ -273,7 +273,9 @@ export function createHumanizer(ctx = {}) {
         // Only annotate outlet 2+ on real (non-group) devices — outlet 1 is noise.
         if (s.endpoint_id >= 2 && !String(s.target_ieee).startsWith('group:'))
             tail += ` (outlet ${s.endpoint_id})`;
-        if (s.command === 'brightness' && s.value != null) tail += ` to ${Math.round(s.value / 255 * 100)}%`;
+        // A device takes brightness as a percentage; a group takes 0-254.
+        if (s.command === 'brightness' && s.value != null && Number.isFinite(Number(s.value)))
+            tail += ` to ${Math.min(100, Math.round(String(s.target_ieee).startsWith('group:') ? s.value / 2.54 : Number(s.value)))}%`;
         if (s.command === 'position' && s.value != null) tail += ` to ${esc(s.value)}%`;
         return `${verb} <span class="dev">${esc(tail)}</span>`;
     }

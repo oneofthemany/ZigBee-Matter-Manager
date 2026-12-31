@@ -105,7 +105,7 @@ Commands: on, off, toggle, brightness, color_temp, open, close, stop, position, 
     the crossing itself, so put the actions in then_sequence and leave else_sequence
     empty — arriving and leaving are two separate rules.
 7. Boolean values: true/false. ON/OFF values: string "ON"/"OFF".
-8. brightness range: 0-254. color_temp range: 153-500 (mireds).
+8. brightness range: 0-100 (percent) for a device, 0-254 for a group. color_temp range: 153-500 (mireds).
 9. Groups use "group:<id>" for ieee.
 10. If the request is a simple timed action on a single device, use that device as both source and target.
 11. condition_logic joins the conditions: "and" (all must hold, the default) or "or"
@@ -121,7 +121,7 @@ User: "Turn off media socket after 30 minutes"
 {{"name":"Media socket auto-off","source_ieee":"<media_socket_ieee>","conditions":[{{"attribute":"state","operator":"eq","value":"ON"}}],"prerequisites":[],"then_sequence":[{{"type":"delay","seconds":1800}},{{"type":"command","target_ieee":"<media_socket_ieee>","command":"off","value":null,"endpoint_id":null}}],"else_sequence":[],"cooldown":5}}
 
 User: "Set bedroom lights to 50% brightness after 10pm"
-{{"name":"Bedroom dim at night","source_ieee":"<bedroom_light_ieee>","conditions":[{{"attribute":"state","operator":"eq","value":"ON"}}],"prerequisites":[{{"type":"time_window","time_from":"22:00","time_to":"06:00"}}],"then_sequence":[{{"type":"command","target_ieee":"<bedroom_light_ieee>","command":"brightness","value":127,"endpoint_id":null}}],"else_sequence":[],"cooldown":60}}
+{{"name":"Bedroom dim at night","source_ieee":"<bedroom_light_ieee>","conditions":[{{"attribute":"state","operator":"eq","value":"ON"}}],"prerequisites":[{{"type":"time_window","time_from":"22:00","time_to":"06:00"}}],"then_sequence":[{{"type":"command","target_ieee":"<bedroom_light_ieee>","command":"brightness","value":50,"endpoint_id":null}}],"else_sequence":[],"cooldown":60}}
 
 RESPOND WITH ONLY THE JSON OBJECT. NO OTHER TEXT."""
 

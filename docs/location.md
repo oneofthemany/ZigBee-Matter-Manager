@@ -19,11 +19,12 @@ and nowhere else. `modules/location.py` holds it live: `home()` reads it,
 
 **Who changes it.** All three go through `set_home`:
 
-- **Settings → Weather.** The *Home latitude/longitude* fields are the home's.
+- **Settings → API → Weather.** The *Home latitude/longitude* fields are the home's.
 - **The floor plan's map.** Line the map up under the plan, then *Set as the
   home location* makes the plan's middle the home. That's the most exact way to
   set it ([floor-plan.md § The map backdrop](floor-plan.md#the-map-backdrop)).
-- **Presence settings.** *Set the home to where I am* uses the phone's position.
+- **Settings → User Accounts → Presence**, when editing a user. *Set the home to
+  where I am* uses the browser's position.
 
 `GET/POST /api/location/home` (`system:read` / `system:write`) is the route.
 A change is written to `location:` with the file's comments intact, and applied
@@ -34,8 +35,7 @@ is needed.
 **From before.** The home used to be kept three times: `weather.latitude/longitude`
 (which the weather, sun times and virtual devices read), `location:` (which fell
 back to the weather's), and a `home_lat/home_lon` per presence user. They
-drifted: on one hub the weather said 51.380509, the presence users 51.380537
-and 51.38054. On the first boot after this change, `location.init` moves the
+drifted apart. On the first boot after this change, `location.init` moves the
 first one set into `location:`. That's the weather's, since it drove the most,
 or else a presence user's. It then removes `weather.latitude/longitude` from the
 file, leaving `weather: {}` rather than an empty block if nothing else was

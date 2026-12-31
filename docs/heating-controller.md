@@ -14,7 +14,7 @@ its rooms are drawn on is [docs/floor-plan.md](floor-plan.md).
 
 The Advisor is **read-only and cannot cause harm**. It runs analysis, surfaces recommendations, and nothing it does changes the state of a radiator valve or a boiler. You can run the Advisor with the Controller disabled and still get the dashboard, EPC, tips and preheat advice.
 
-The Controller **actively commands hardware**, so it's gated behind a separate `heating.controller.enabled` flag and has a `dry_run` mode. In dry-run the full tick cycle runs, decisions are logged, and the UI shows what *would* happen, but no commands are sent. This is the recommended way to validate a new circuit/room config before letting it touch real TRVs.
+The Controller **actively commands hardware**, so it's gated behind a separate `heating.controller.enabled` flag and has a `dry_run` mode. It also needs `heating.enabled`, the Advisor's own switch. In dry-run the full tick cycle runs, decisions are logged, and the UI shows what *would* happen, but no commands are sent. This is the recommended way to validate a new circuit/room config before letting it touch real TRVs.
 
 **Disabled means stopped.** The tick refuses to run while `enabled` is false, and a config save starts or stops the loop, so enabling or disabling takes effect without a restart. Leaving live control — disabling, or turning dry run on — first sends `off` to any receiver the controller left calling: a Hive receiver holds a call indefinitely (hold duration `0xFFFF`), so walking away from one would leave the boiler on. The receiver is otherwise left as it is: dry run does **not** hand control back to the receiver's own schedule.
 
@@ -39,18 +39,20 @@ A circuit represents one call-for-heat signal to the boiler. Most UK homes have 
 1. **Snapshot** every device's current state.
 2. **Pick a room temperature source**, in priority order:
     - External sensor (`temperature_sensor_ieee`), if present and reading
-    - Mean of the room's TRV `local_temperature`s
+    - Mean of the room's TRV `local_temperature`s, leaving out any TRV that has gone quiet (§ Quiet valves)
 3. **Classify each room** against its effective target (§ Targets):
     - `cold`       while the room is calling (§ Hysteresis)
     - `hot`        if `current > target + 0.3 °C`
     - `ontarget`   otherwise
     - `unknown`    no trustworthy temperature — the room never calls
-4. **Circuit call-for-heat**: if any room in the circuit is `cold`, the circuit calls; all-`hot`-or-`ontarget` stands down.
+    - `solar_suppressed`  cold, but the sun is expected to do it (§ Solar suppression)
+    - `contact_open`      a window or door is open and the room is cooling (§ Contact sensors)
+4. **Circuit call-for-heat**: if any room in the circuit is `cold`, the circuit calls, unless the weather suppresses it (§ Weather suppression); otherwise it stands down.
 5. **Receiver action**: send `system_mode=heat`/`off` (or relay on/off) to the receiver, only if different from the last command sent. In thermostat mode it also pushes a high setpoint (30 °C default) when calling and a low one (7 °C) when idle, so the receiver's internal comparator fires the boiler reliably.
 6. **TRV setpoints**:
     - Room `cold` with an `advisory` external sensor → setpoint = target + `ADVISORY_OPEN_BOOST_C` (§ External temperature modes)
-    - Room `cold` otherwise, or `ontarget` → setpoint = target
-    - Room `hot` or window open → setpoint = `max(min_setpoint, min(room_temp − 1, target − 1))` — forces the valve shut even when the circuit is about to fire for a colder room
+    - Room `cold` otherwise, `ontarget`, `solar_suppressed` or `unknown` → setpoint = target
+    - Room `hot` or `contact_open` → setpoint = `max(min_setpoint, min(room_temp − 1, target − 1))` — forces the valve shut even when the circuit is about to fire for a colder room
 7. **Cooldowns and deltas** — skip the command if the TRV setpoint is already within 0.5 °C of the intended value, or if the same command was sent less than 5 min ago. Saves TRV battery airtime.
 
 ## Hysteresis
@@ -103,6 +105,24 @@ within `SOLAR_PROOF_SEC` of the suppression starting, it is dropped until that
 call for heat is satisfied — the room not warming is better evidence than the
 model.
 
+## Weather suppression
+
+Off by default. A circuit's call is held off while it is mild outside: it engages
+at `off_threshold_c` (16 °C) outdoors and releases below `on_threshold_c`
+(14 °C). A forecast under `forecast_min_c` (12 °C) within
+`forecast_lookahead_hours` (6) prevents or ends it. It never applies with no
+outdoor reading, or while a room on the circuit is below its `min_temp`, has
+`critical` health or has an active anomaly.
+
+## Contact sensors
+
+A contact bound to a room stops its heating only when the room is really
+cooling: open for `debounce_open_seconds` (30) **and** down by
+`require_temp_drop_c` (0.5 °C) since it opened. The room then stops calling and
+its TRVs are force-closed until the contact closes, or for at most
+`max_close_minutes` (60) in case the sensor is stuck. All three are set per
+sensor.
+
 ## Force-close logic
 
 A common multi-room problem: circuit A has a cold room and a hot room. When the boiler fires, hot water flows through both TRVs. If the hot room's TRV isn't explicitly closed, it'll over-shoot further. The controller handles this by writing a setpoint *below* the hot room's current temperature, so the TRV's own thermostat clamps the valve shut. The setpoint is clamped to the TRV's `min_setpoint` (5 °C default for Aqara E1) to stay within its valid range.
@@ -132,9 +152,22 @@ no sensor mode is never switched to internal.
 
 ```yaml
 heating:
+  enabled: true                # required as well as controller.enabled
   controller:
     enabled: true
     dry_run: false             # true logs what it would do without sending
+    operating_hours:
+      enabled: false
+      weekday: { day_start: "07:00", day_end: "22:00" }
+      weekend: { day_start: "08:00", day_end: "23:00" }
+      out_of_hours_action: setback    # setback | min_only | off
+      night_setback_offset_c: -3.0
+    weather_suppression:
+      enabled: false
+      off_threshold_c: 16.0
+      on_threshold_c: 14.0
+      forecast_lookahead_hours: 6
+      forecast_min_c: 12.0
   circuits:
     - id: downstairs
       name: Downstairs
@@ -179,8 +212,8 @@ With a floor plan saved, the `rooms:` block is kept in step with it in both
 directions (§ Config modes), so most of it is normally written by an editor
 rather than by hand.
 
-Per circuit, `operating_hours` and `weather_suppression` override the
-controller-wide setting when present.
+Per circuit, `operating_hours` and `weather_suppression` are `true` or `false`,
+and override the controller-wide `enabled` when present.
 
 ## Config modes
 
@@ -311,8 +344,7 @@ handler uses internally, so both agree on which write protocol is in play.
 
 Hive SLR receivers degrade over a day or two and then stop answering, or lose
 their thermostat (solid red light), until they are power-cycled. Their radio
-stays on the mesh, so `last_seen` keeps looking healthy. Seen on Living
-(12-04) and Bed and Bath (12-11, 2026); a power cycle cleared both.
+stays on the mesh, so `last_seen` keeps looking healthy.
 `modules/receiver_health.py` watches the signals that do show it and raises
 app alerts (the alert bell, source `heating`):
 
@@ -394,8 +426,27 @@ reports are missed.
 Freshness is skipped entirely when `temp_source == "external"`: the TRV's own
 `local_temperature` is driving no decision, so its staleness is not a health
 signal for that room. A TRV reporting *no* temperature at all is still a
-genuine failure and is distinguished from "stale". No DuckDB history at all is
-treated as a fresh install, not a fault.
+genuine failure and is distinguished from "stale".
+
+### Quiet valves
+
+A valve that dies while its last reading was cold would otherwise keep its room
+calling for heat. So where the valves steer the room, a TRV's temperature is
+ignored once it is older than that TRV's own limit, and the others are averaged
+without it. With no recent reading left, the room is `unknown` and never calls.
+Room health names the TRV for as long as it is quiet.
+
+- **The limit** is *Per-device freshness*, with one difference: a TRV with no
+  known cadence is trusted for `FRESHNESS_LOOKBACK_HOURS` (6 h), not 15 minutes.
+  The shipped TRVZB and Aqara E1 entries give none, and a short limit would cut
+  the heating in rooms whose valves are healthy but report less often. A room's
+  `freshness_threshold_minutes` shortens it.
+- **The age** comes from the device itself (`temperature_reported_at`, set by
+  every live report, repeated values included), so a database fault can't make
+  every valve look dead. DuckDB is asked only until a TRV reports after a
+  restart; if it has nothing in the lookback either, the reading counts as old.
+  A newly installed hub's rooms are therefore `unknown` until their TRVs first
+  report.
 
 ### Stale-sensor fallback
 
@@ -456,8 +507,8 @@ view of the room at that value.
 
 **"The controller says my room is cold but the TRV reports it's at target"** — you probably need `external_temp_mode: advisory` and a separate wall-mounted temperature sensor. TRVs read the hot pipe, not the room.
 
-**"The controller isn't sending anything"** — check `heating.controller.enabled`
-and that `dry_run` is off. In dry run the full tick cycle runs and the UI shows
+**"The controller isn't sending anything"** — check that `heating.enabled` and
+`heating.controller.enabled` are both on and that `dry_run` is off. In dry run the full tick cycle runs and the UI shows
 what *would* happen, but nothing is sent.
 
 **"A room says unknown though its sensor reports"** — look at the room health:

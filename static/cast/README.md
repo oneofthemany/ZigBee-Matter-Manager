@@ -12,7 +12,7 @@ Two custom Google Cast Web Receivers live here:
 **synced lyrics** on screened Cast devices (Nest Hub). The default Google media
 receiver has no lyrics surface, so this is the only way to get lyrics on screen.
 
-It's fully static: ZigBee Manager sends the artwork + LRC-timed lyrics inline as
+It's fully static: ZMM sends the artwork + LRC-timed lyrics inline as
 `media.customData` on each play, so the receiver never calls back to your
 (self-signed) local API.
 
@@ -33,7 +33,7 @@ It's fully static: ZigBee Manager sends the artwork + LRC-timed lyrics inline as
    same console → *Cast Receiver → Serial number* of your device. Allow ~15 min
    and reboot the Hub.
 
-4. **Tell ZigBee Manager the App ID.** In `config/config.yaml`:
+4. **Tell ZMM the App ID.** In `config/config.yaml`:
    ```yaml
    media:
      cast:
@@ -105,9 +105,9 @@ account (one-time $5 registration fee).
 
 3. Paste the generated Application ID into the Speakers tab and *Save & Restart*.
 
-## Running the experiment
+## Testing a group
 
-In **Media → Group → Speaker sync**: create a sync group (two or more Cast
+In **Media → OpenZone**: create a sync group (two or more Cast
 speakers), hit **Test**. Both should begin the pad + click test signal within
 a few seconds. Stand between them and drag each speaker's trim slider (5 ms
 steps) until the clicks fuse into one. Per-device stats (clock offset, RTT,
@@ -115,6 +115,4 @@ late/dropped chunks) refresh live — also available raw from
 `GET /api/media/sync/status`.
 
 What a *good* result looks like: clicks indistinguishable (≲10 ms), stable
-over 15+ minutes (drift is being corrected), `late` staying near zero. That
-would green-light building the real feature (ZMM-defined groups playing radio/
-Tidal through this pipeline).
+over 15+ minutes (drift is being corrected), `late` staying near zero.

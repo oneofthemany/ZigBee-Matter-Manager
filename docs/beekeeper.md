@@ -136,11 +136,11 @@ beekeeper:
     max_entries: 10000
     ttl: 300                     # fixed positive-cache cap (seconds)
   blocklists:
-    - name: StevenBlack unified hosts
-      url: https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
+    - name: HaGeZi Multi PRO
+      url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/hosts/pro.txt
       enabled: true
-    - name: OISD small
-      url: https://small.oisd.nl/domainswild
+    - name: OISD Big
+      url: https://big.oisd.nl/domainswild
       enabled: true
   refresh_interval_hours: 24
   control: { host: 127.0.0.1, port: 8053 }
@@ -222,7 +222,7 @@ Everything under `data/` is yours and survives upgrades.
 
 - **Tab says "sidecar not reachable"** — the container isn't running. Check
   `sudo systemctl status zigbee-matter-manager-beekeeper` and
-  `podman logs zigbee-matter-manager-beekeeper`.
+  `sudo podman logs zigbee-matter-manager-beekeeper`.
 - **Enabled, but nothing is blocked** — devices aren't using Beekeeper for DNS
   yet. Confirm the router hands out the ZMM box as the *only* DNS server, and
   that a device picked up the new lease (reconnect Wi-Fi). Many phones/TVs also
@@ -238,7 +238,7 @@ Everything under `data/` is yours and survives upgrades.
 ## Credits
 
 Default blocklist data comes from the community-maintained
-[StevenBlack/hosts](https://github.com/StevenBlack/hosts) and
+[HaGeZi](https://github.com/hagezi/dns-blocklists) and
 [OISD](https://oisd.nl/) projects. Beekeeper only ingests and serves that data —
 please support those projects if you rely on them.
 

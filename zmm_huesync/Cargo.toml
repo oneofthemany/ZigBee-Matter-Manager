@@ -1,0 +1,25 @@
+[package]
+name = "zmm_huesync"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "zmm_huesync"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Off for `cargo test`, which has to link libpython; maturin turns it on.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+pyo3 = "0.26"
+# 2.x: the 3.x line takes no custom certificate verifier.
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+x509-parser = "0.18"
+serde_json = "1"
+# rustls has no DTLS and no shared-key ciphers, which the colour stream needs.
+openssl = "0.10"
+
+[profile.release]
+lto = true

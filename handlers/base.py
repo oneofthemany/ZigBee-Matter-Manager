@@ -472,14 +472,13 @@ class ClusterHandler:
                                 f"[{self.device.ieee}] Reporting {attr_name} on {cluster_name} failed: "
                                 f"{device_ops.reason_of(e)}"
                             )
-                            device_ops.step(f"Reporting {cluster_name}/{attr_name}", False,
-                                            device_ops.reason_of(e),
-                                            cluster=self.cluster_id, attr=self._attr_id(attr_name))
+                            device_ops.step_error(f"Reporting {cluster_name}/{attr_name}", e,
+                                                  cluster=self.cluster_id, attr=self._attr_id(attr_name))
                 except Exception as e:
                     logger.warning(
                         f"[{self.device.ieee}] ⚠️ Batched reporting on {cluster_name} failed: {e}"
                     )
-                    device_ops.step(f"Reporting {cluster_name}", False, device_ops.reason_of(e))
+                    device_ops.step_error(f"Reporting {cluster_name}", e)
 
             return True
         except asyncio.TimeoutError:
@@ -490,7 +489,7 @@ class ClusterHandler:
             logger.warning(
                 f"[{self.device.ieee}] ❌ Configuration failed for {cluster_name}: {e}"
             )
-            device_ops.step(f"Bind {cluster_name}", False, device_ops.reason_of(e))
+            device_ops.step_error(f"Bind {cluster_name}", e)
             # traceback.print_exc() # Less spam
             return False
 
@@ -537,20 +536,28 @@ class ClusterHandler:
         except Exception:   # unknown to zigpy's schema, or an older zigpy
             return True
 
+    def attribute_defined(self, attr) -> bool:
+        """False when zigpy's cluster has no single definition for `attr`: one
+        such id makes read_attributes raise before it sends any of the batch."""
+        try:
+            self.cluster.find_attribute(attr)
+        except KeyError:
+            return False
+        except Exception:   # a cluster without the lookup
+            pass
+        return True
+
     async def poll(self) -> Dict[str, Any]:
         """
-        Poll the cluster for current attribute values.
-
-        Individual attribute reads are wrapped in try/except so that a single
-        unsupported attribute (e.g. 0x4000 on Hive SLR1c) does not abort the
-        entire handler poll and discard previously-successful reads.
+        Poll the cluster for current attribute values, in one batched read.
+        Attributes the device lacks or zigpy can't name are left out of it.
         """
         cluster_name = CLUSTER_NAMES.get(self.cluster_id, f"0x{self.cluster_id:04X}")
         logger.info(f"[{self.device.ieee}] Polling {cluster_name}...")
 
         results = {}
         pollable = {a: n for a, n in self.get_pollable_attributes().items()
-                    if self.attribute_supported(a)}
+                    if self.attribute_supported(a) and self.attribute_defined(a)}
         if not pollable:
             return results
 

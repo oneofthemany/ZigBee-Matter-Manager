@@ -69,7 +69,9 @@ which readouts — from `/api/frames/auto`. Live **values** come from
 `state.deviceCache`, which the existing websocket already keeps current, so a
 state change re-renders one cell and never refetches the layout.
 
-Zigbee-only for now; the backend excludes everything else.
+Zigbee and Wi-Fi devices (Shelly, ESPHome, Hue Sync) have cells; the backend excludes
+everything else. A Wi-Fi cell is built from the device's own list of controls, and a
+control with fixed choices, such as the sync box's mode, is a drop-down.
 
 ### Quick actions
 
@@ -86,7 +88,7 @@ single-device path:
 | --- | --- |
 | `brightness` | The slider is 0–100 as for a device, but `control_group` calls the ZCL level-control cluster directly with no conversion, so it wants a raw 0–254 level. `handlers/general.py:set_brightness_pct` is what converts on the single-device path. |
 | `color_temp` | The slider is kelvin on both paths, but the single-device `color_temp` command converts and `control_group` writes the attribute raw — so `frameGroupCommand` sends mireds and `frameCommand` sends kelvin. |
-| `position` | The UI convention is 100 = open. `handlers/blinds.py` inverts this for a single device just before the cluster call; `control_group` has no such inversion, so `frameGroupCommand` does it instead. |
+| `position` | The UI convention is 100 = open. `handlers/blinds.py` inverts this for a single device just before the cluster call; `control_group` has no such inversion, so `frameGroupCommand` and the Groups window (`groups.js`) do it instead. |
 
 ### One row per endpoint
 
@@ -122,20 +124,26 @@ a controller endpoint — from rendering as a switch.
 The optimistic update is applied **before** the request, not after it.
 `/api/device/command` doesn't answer until the radio has, which on a retrying
 device is seconds — long enough that a tile updated only on the reply reads as a
-dropped tap. `frames.js:optimisticDelta` writes the same state keys
-`actions.js:optimisticDeltaFor` does, so the websocket echo lands on top of the
-guess without the tile flipping back and forth, and a refused command rolls the
-guess back.
+dropped tap. Frames and the dashboard share one prediction
+(`device-readings.js:expectedState`) that writes the keys the device will report,
+so the websocket echo lands on top of the guess without the tile flipping back
+and forth. A refused command takes the guess back, except where the device has
+reported since. A reading never received shows as a dash, and a toggle from there
+guesses nothing.
 
-The unsuffixed `on` / `state` keys are only written for endpoint 1, matching
-`handlers/general.py:_update_state` — otherwise switching gang 2 would light up
-gang 1's toggle.
+The unsuffixed `on` / `state` / `brightness` keys are only written for the
+device's primary endpoint, matching
+`modules/endpoint_kind.py:primary_onoff_endpoint` — otherwise switching gang 2
+would light up gang 1's toggle. Brightness leaves on/off alone: a level command
+doesn't switch a light on.
 
 Sliders send on `change`, not `input`: one command per gesture rather than one
-per pixel. The value beside the slider tracks the finger in the meantime. A
-range input never takes focus on a touch screen, so a drag is tracked by pointer
-(`draggingCell`) as well as by focus — without that, a websocket update arriving
-mid-drag rebuilds the cell and snatches the slider away.
+per pixel. The value beside the slider tracks the finger in the meantime. An
+update arriving mid-drag redraws the cell around the slider and leaves the slider
+itself alone. After release it stays at the chosen value while the device reports
+its way there, and shows the device's real value if the device stops getting
+closer for 5 s (`slider-hold.js`). A blind's Open and Close do the same with 100
+and 0, and Stop shows where it stopped.
 
 `state.deviceCache` is the state source for a cell. On the dashboard it is
 seeded from the `/api/devices` payload (`devices.js:cacheDevices`), *not* while
@@ -155,6 +163,7 @@ tab left every other device out of it, and a frame full of cells with no state.
 | `POST /api/frames` | create or update a saved frame |
 | `DELETE /api/frames/{frame_id}` | delete a saved frame |
 | `GET /api/frames/{frame_id}` | render a saved frame |
+| `GET`, `POST /api/frames/hidden` | read or change which cells are hidden |
 
 Query params on `auto`: `split=chamber|type` to group by room or device type,
 `chambers=a,b` to restrict to chambers, `kinds=light,switch` to restrict to cell
@@ -167,7 +176,7 @@ driven by the group's own `chamber` field.
 Saved frames live in `data/frames.json`. **A frame is only filters over the live
 hive** — it never stores device state, so it cannot go stale.
 
-Zigbee-only: AC units, media players and heating are not cells yet.
+Zigbee and Wi-Fi devices only: AC units, media players and heating are not cells yet.
 
 ## Chamber API
 
@@ -179,6 +188,7 @@ Zigbee-only: AC units, media players and heating are not cells yet.
 | `POST /api/chambers` | create or update a chamber |
 | `DELETE /api/chambers/{chamber_id}` | remove a Frames-owned chamber |
 | `GET /api/chambers/assignments` | `{ieee: chamber_id}` |
+| `POST /api/chambers/merge` | merge one chamber into another |
 | `POST /api/chambers/assign` | assign one device |
 | `POST /api/chambers/assign/bulk` | assign many at once |
 

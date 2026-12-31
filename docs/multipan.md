@@ -7,19 +7,19 @@ ZigBee Matter Manager automatically supports **MultiPAN RCP firmware** on Silico
 ### How It Works
 
 ```
-ZigBee Matter Manager (single systemd service)
+ZigBee Matter Manager (one container)
 ├── FastAPI / WebSocket UI              (port 8000)
 ├── MultiPanManager                     (managed subprocess orchestrator)
 │   ├── cpcd                            (CPC daemon — serial multiplexer)
 │   │   └── /dev/ttyACM0               (RCP firmware dongle)
-│   ├── zigbeed                         (host-side Zigbee EmberZNet stack)
-│   ├── socat                           (PTY → TCP bridge)
+│   ├── PTY bridge                      (PTY → TCP, inside the app)
 │   │   └── TCP :9999                   (EZSP/ASH over TCP)
+│   ├── zigbeed                         (host-side Zigbee EmberZNet stack)
 │   └── otbr-agent                      (OpenThread Border Router)
 │       └── Thread mesh + border routing
 ├── ZigbeeService                       (zigpy/bellows → socket://localhost:9999)
 │   └── Zigbee mesh devices             (unchanged from NCP mode)
-├── EmbeddedMatterServer                (managed subprocess, optional)
+├── MatterServerManager                 (managed subprocess, optional)
 │   └── WiFi + Thread Matter devices
 └── MatterBridge                        (ws://localhost:5580/ws)
     └── Unified device list
@@ -39,7 +39,7 @@ ZigBee Matter Manager (single systemd service)
 
 ### Zero Overhead When Not Detected
 
-If the dongle has standard NCP firmware, MultiPAN code never runs. The `MultiPanManager` is only instantiated when Dongle Jedi detects CPC Multi-PAN firmware. No imports, no subprocess spawning, no socket redirection.
+If the dongle has standard NCP firmware, the MultiPAN stack never runs. The `MultiPanManager` is only instantiated when Dongle Jedi detects CPC Multi-PAN firmware: otherwise there are no daemons and no socket redirection.
 
 ---
 
@@ -56,8 +56,8 @@ probe_result.radio_type = "EZSP"       probe_result.adapter_family = "...CPC..."
   ↓                                      ↓
 bellows → /dev/ttyACM0                 MultiPanManager.start()
   ↓                                      ├── cpcd → /dev/ttyACM0
-Done                                     ├── zigbeed → cpcd
-                                         ├── socat → TCP :9999
+Done                                     ├── PTY bridge → TCP :9999
+                                         ├── zigbeed → cpcd
                                          └── otbr-agent → cpcd (Thread)
                                            ↓
                                          self.port = socket://localhost:9999
@@ -71,21 +71,9 @@ Done                                     ├── zigbeed → cpcd
 
 ## Prerequisites
 
-### Required Packages
+### Software
 
-```bash
-# CPC daemon (serial multiplexer)
-sudo apt-get install cpcd
-
-# Zigbee host daemon
-sudo apt-get install zigbeed
-
-# PTY-to-TCP bridge (usually pre-installed)
-sudo apt-get install socat
-
-# OpenThread Border Router (optional, for Thread support)
-sudo apt-get install otbr-agent
-```
+Nothing to install: the ZMM image includes `cpcd`, `zigbeed`, `otbr-agent` and `ot-ctl`. Don't run them on the host as well, or they will compete for the radio.
 
 ### RCP Firmware
 
@@ -113,26 +101,27 @@ MultiPAN activates automatically — no configuration is needed for default setu
 multipan:
   cpcd:
     # serial_port auto-detected from zigbee.port
+    # baudrate and flow_control: what Dongle Jedi detected wins over these
     baudrate: 115200
-    flow_control: hardware
+    flow_control: none
   zigbeed:
     ezsp_port: 9999       # TCP port for bellows connection
   otbr:
     enabled: true          # Set false to disable Thread
     thread_interface: wpan0
-    backbone_interface: eth0
-    nat64: false
+    backbone_interface: eth0   # default: the interface of the host's default route
 ```
 
 ---
 
 ## Migration from NCP
 
-1. Stop the service: `sudo systemctl stop zigbee-matter-manager`
-2. Flash RCP MultiPAN firmware onto the coordinator
-3. Install prerequisites: `sudo apt-get install cpcd zigbeed socat otbr-agent`
+1. Download a backup: **Settings → Configuration → Backup** ([backups.md](backups.md))
+2. Stop the service: `sudo systemctl stop zigbee-matter-manager`
+3. Flash RCP MultiPAN firmware onto the coordinator
 4. Start the service — detection is automatic
-5. **Zigbee network is preserved** — network key, PAN ID, and device pairings carry over because zigbeed maintains the same EmberZNet state
+
+Flashing replaces the firmware that held the Zigbee network, so ZMM forms the network again from the key and IDs in `config.yaml`. Devices that don't come back by themselves need pairing again.
 
 ---
 
@@ -149,16 +138,12 @@ sudo systemctl stop cpcd  # If installed as a system service
 
 ### zigbeed won't start: "CPC endpoint not available"
 
-cpcd hasn't fully initialised. The MultiPanManager waits 1 second after cpcd starts, but on slow systems this may not be enough. Check cpcd logs for "Daemon startup was successful".
+cpcd hasn't fully initialised. The MultiPanManager waits for cpcd to log "Daemon startup was successful" before it starts zigbeed: check the cpcd lines in the log for that message, or for what stopped it.
 
 ### bellows can't connect to socket
 
-Verify the socat bridge is running and the TCP port is accepting connections:
+Verify the bridge is running (`bridge` in `GET /api/multipan/status`) and the TCP port is accepting connections:
 ```bash
-# Check socat is running
-ps aux | grep socat
-
-# Test TCP connection
 nc -zv 127.0.0.1 9999
 ```
 
@@ -167,10 +152,10 @@ nc -zv 127.0.0.1 9999
 otbr-agent failure is non-blocking — Zigbee continues working. Check:
 ```bash
 # Check otbr-agent logs
-grep "otbr-agent" /opt/zigbee_matter_manager/logs/zigbee.log
+grep "otbr-agent" /opt/.zigbee-matter-manager/logs/zigbee.log
 
 # Verify Thread interface
-sudo ot-ctl state
+sudo podman exec zigbee-matter-manager ot-ctl state
 ```
 
 ### Log Inspection
@@ -178,13 +163,10 @@ sudo ot-ctl state
 All MultiPAN daemon logs are prefixed and routed through the application logger:
 ```bash
 # All MultiPAN logs
-grep -E "\[(cpcd|zigbeed|socat|otbr-agent)\]" logs/zigbee.log
+grep -E "\[(cpcd|zigbeed|otbr-agent)\]" /opt/.zigbee-matter-manager/logs/zigbee.log
 
 # Just cpcd
-grep "\[cpcd\]" logs/zigbee.log
-
-# Just zigbeed
-grep "\[zigbeed\]" logs/zigbee.log
+grep "\[cpcd\]" /opt/.zigbee-matter-manager/logs/zigbee.log
 ```
 
 ---
@@ -212,11 +194,12 @@ Response example:
   "daemons": {
     "cpcd": {"name": "cpcd", "running": true, "pid": 1234, "restart_count": 0},
     "zigbeed": {"name": "zigbeed", "running": true, "pid": 1235, "restart_count": 0},
-    "socat": {"name": "socat", "running": true, "pid": 1236, "restart_count": 0},
-    "otbr-agent": {"name": "otbr-agent", "running": true, "pid": 1237, "restart_count": 0}
+    "otbr-agent": {"name": "otbr-agent", "running": true, "pid": 1236, "restart_count": 0}
   }
 }
 ```
+
+`bridge`, beside these, reports the PTY bridge. `socat` is still among the prerequisites, though the bridge does its job now.
 
 ---
 
@@ -229,31 +212,32 @@ Phase 1 uses Silicon Labs' cpcd/zigbeed daemons as managed subprocesses. Phase 2
 - **Frame classifier**: Routes received 802.15.4 frames to Zigbee or Thread stacks based on PAN ID and NWK header inspection.
 
 This removes the dependency on proprietary cpcd/zigbeed binaries and enables scheduling decisions informed by application-layer knowledge.
+
 ## Implementation
 
 `modules/multipan.py` orchestrates the Silicon Labs CPC stack daemons as managed
-subprocesses, following the same pattern as `EmbeddedMatterServer`.
+subprocesses, following the same pattern as `MatterServerManager`.
 
 **Startup order is critical:**
 
 1. `cpcd` — owns the serial port, speaks CPC to the RCP firmware
-2. `zigbeed` — connects to cpcd, runs the EmberZNet stack host-side
-3. `socat` — bridges zigbeed's PTY to a TCP socket for bellows
+2. the PTY bridge — gives zigbeed a serial port and bellows a TCP socket
+3. `zigbeed` — connects to cpcd, runs the EmberZNet stack host-side
 4. `otbr-agent` — connects to cpcd, runs OpenThread plus border routing
 
-bellows/zigpy then connects to the socat TCP socket
+bellows/zigpy then connects to the bridge's TCP socket
 (`socket://localhost:{port}`).
 
 ### It does not touch the existing Zigbee startup path
 
-When MultiPAN is active, the only visible change in `core.py` is that
+When MultiPAN is active, the only visible change in `core/service.py` is that
 `self.port` becomes `socket://localhost:9999` instead of `/dev/ttyACM0`.
-Everything downstream — `probe_radio_type()`, `_build_ezsp_config()`,
+Everything downstream — `_probe_radio_type()`, `_build_ezsp_config()`,
 `ControllerApplication.new()` — works unchanged, because they already handle
 socket paths.
 
 The integration point is `ZigbeeService.start()` in `core/service.py`: Dongle
-Jedi detects CPC_MULTIPAN firmware, `_probe_with_jedi()` returns a probe result
+Jedi detects CPC_MULTIPAN firmware, `_probe_radio_type()` returns a probe result
 carrying `adapter_family`, `start()` launches `MultiPanManager` *before*
 building the bellows config, `self.port` is overridden to the zigbeed EZSP
 socket, and the rest of startup proceeds unchanged.

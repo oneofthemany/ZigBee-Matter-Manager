@@ -31,7 +31,7 @@ class GenericClusterHandler(ClusterHandler):
         if self._mfr_profile is None:
             try:
                 from modules.device_overrides import get_manufacturer_profile
-                self._mfr_profile = get_manufacturer_profile(self.cluster_id) or {}
+                self._mfr_profile = get_manufacturer_profile(self.cluster_id, self._get_device_info()[1]) or {}
             except ImportError:
                 self._mfr_profile = {}
         return self._mfr_profile

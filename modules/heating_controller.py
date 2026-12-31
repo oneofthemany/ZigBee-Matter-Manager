@@ -525,6 +525,34 @@ def _last_temperature_ts(ieee: str) -> Optional[float]:
     return most_recent
 
 
+def _valve_report_ts(dev: Any, ieee: str) -> Optional[float]:
+    """When a valve last reported a temperature: the device's own note, so a
+    database fault can't make every valve look dead. The database answers only
+    until the valve reports after a restart."""
+    noted = (dev.get("temperature_reported_at") if isinstance(dev, dict)
+             else getattr(dev, "temperature_reported_at", None))
+    return noted or _last_temperature_ts(ieee)
+
+
+def _valve_freshness(room: dict, dev: Any, ieee: str) -> Dict[str, Any]:
+    """`_device_freshness`, but an unknown cadence gets the full lookback: the
+    15-min default would drop a healthy valve that reports less often, and its
+    room would lose heating."""
+    fr = _device_freshness(room, dev, ieee)
+    if fr["source"] == "default":
+        fr = {**fr, "threshold_sec": FRESHNESS_LOOKBACK_HOURS * 3600.0}
+    return fr
+
+
+def _valve_is_stale(room: dict, dev: Any, ieee: str) -> bool:
+    """Whether a valve's cached reading is too old to steer the room. No report
+    on record counts as old, unless there is no database layer to ask."""
+    last_ts = _valve_report_ts(dev, ieee)
+    if last_ts is None:
+        return _query_last_report_age is not None
+    return time.time() - last_ts > _valve_freshness(room, dev, ieee)["threshold_sec"]
+
+
 def _check_room_health(room: dict, devices: Dict[str, Any],
                        decision: "RoomDecision",
                        sensor_present_in_devices: bool,
@@ -615,13 +643,15 @@ def _check_room_health(room: dict, devices: Dict[str, Any],
 
         # Skipped when the external sensor is authoritative (see above).
         if not using_external:
-            last_ts = _last_temperature_ts(ieee)
+            last_ts = _valve_report_ts(dev, ieee)
             if last_ts is None:
-                # No DuckDB history yet — a fresh install. Not critical alone.
-                pass
+                if _query_last_report_age is not None:
+                    reasons.append(
+                        f"TRV {ieee} has no temperature reports in the last "
+                        f"{FRESHNESS_LOOKBACK_HOURS}h — check its battery and signal")
             else:
                 age = now - last_ts
-                fr = _device_freshness(room, dev, ieee)
+                fr = _valve_freshness(room, dev, ieee)
                 if age > fr["threshold_sec"]:
                     reasons.append(_stale_text(f"TRV {ieee} temperature", age, fr))
                     stale.append({"ieee": ieee, "age_sec": int(age),
@@ -1825,7 +1855,7 @@ class HeatingController:
             temp = _pick_temperature(state)
             setpoint = state.get("occupied_heating_setpoint") or state.get("target_temp")
             if temp is not None:
-                trv_temps.append(temp)
+                trv_temps.append((dev, ieee, temp))
             entry = {
                 "ieee": ieee,
                 "name": _device_friendly_name(dev, ieee),
@@ -1903,6 +1933,10 @@ class HeatingController:
                 # Sensor recovered — allow an immediate warning on next stall.
                 del _stale_warned[sensor_ieee]
 
+        # A dead valve's cached reading would hold the room cold and the heat on.
+        valve_temps = [] if ext_temp is not None else [
+            t for dev, ieee, t in trv_temps if not _valve_is_stale(room, dev, ieee)]
+
         # Stratification: shift an external reading toward the 1.5 m comfort
         # reference. External only — TRV readings already carry convective bias.
         sensor_height_m = _primary_sensor_height_m(room)
@@ -1917,8 +1951,8 @@ class HeatingController:
                 round(decision.current_temp - decision.current_temp_raw, 2)
                 if corrected is not None else 0.0
             )
-        elif trv_temps:
-            mean = sum(trv_temps) / len(trv_temps)
+        elif valve_temps:
+            mean = sum(valve_temps) / len(valve_temps)
             decision.current_temp = round(mean, 1)
             decision.current_temp_raw = decision.current_temp
             decision.temp_source = "trv_mean"

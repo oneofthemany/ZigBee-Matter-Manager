@@ -2,6 +2,9 @@
  * Utility Functions
  * General-purpose helpers used across the application
  */
+
+import { holdSlider } from './slider-hold.js';
+
 const log = zmmLog('utils');
 
 /** Escape for HTML text and quoted attributes; names and models come from devices. */
@@ -10,6 +13,15 @@ export function escapeHtml(value) {
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[c]));
 }
+
+/** Whether the signed-in account may work door locks. The server decides; this only greys buttons. */
+export function canUseLocks() {
+    return !!window.zmmAuth?.hasScope('security:write');
+}
+
+/** Shown under greyed lock buttons: a phone has no hover, so a title isn't enough. */
+export const NO_LOCK_ACCESS = 'Your account can see this lock but not use it. '
+    + 'An admin can give it the security:write permission.';
 
 // Pollers that skipped a tick while the page was hidden; each runs once on return.
 const _missedWhileHidden = new Set();
@@ -59,6 +71,7 @@ export function getTypeIcon(type) {
     if (type === 'Cover') return '<i class="fas fa-window-maximize text-info" title="Cover (Wi-Fi)"></i>';
     if (type === 'Sensor' || type === 'WiFi') return '<i class="fas fa-wifi text-info" title="Wi-Fi device"></i>';
     if (type === 'Camera') return '<i class="fas fa-video text-info" title="Camera"></i>';
+    if (type === 'HueSync') return '<i class="fas fa-display text-info" title="Hue sync box (Wi-Fi)"></i>';
     if (type === 'Television') return '<i class="fas fa-tv text-info" title="Television (HomeKit)"></i>';
     // Changed fa-wifi to fa-plug to better represent mains-powered devices
     if (type === 'Router') return '<i class="fas fa-plug text-success" title="Router (Mains)"></i>';
@@ -224,25 +237,8 @@ window.hexToHS = function(hex) {
     return { h: Math.round(h * 360), s: Math.round(s * 100) };
 };
 
-// Interaction debounce for color controls (prevents modal refresh during use)
-let colorInteractionTimeout = null;
-function setColorInteractionActive() {
-    // Use the shared state if available, otherwise create local flag
-    if (window.state) {
-        window.state.controlInteractionActive = true;
-    }
-    if (colorInteractionTimeout) clearTimeout(colorInteractionTimeout);
-    colorInteractionTimeout = setTimeout(() => {
-        if (window.state) {
-            window.state.controlInteractionActive = false;
-        }
-    }, 1000); // Longer timeout for color picking
-}
-
 // Send color from picker (converts hex to HS)
 window.sendColorFromPicker = function(ieee, hexColor, epId) {
-    setColorInteractionActive();
-
     const hs = window.hexToHS(hexColor);
 
     // Optimistic UI update - update saturation slider to match picked color
@@ -250,6 +246,7 @@ window.sendColorFromPicker = function(ieee, hexColor, epId) {
     if (satSlider) {
         satSlider.value = hs.s;
     }
+    holdSlider(`dev:${ieee}:sat:${epId}`, hs.s, 2);
 
     // Send command
     window.sendCommand(ieee, 'hs_color', [hs.h, hs.s], epId);
@@ -257,8 +254,6 @@ window.sendColorFromPicker = function(ieee, hexColor, epId) {
 
 // Send HS color command
 window.sendHSColor = function(ieee, hue, sat, epId) {
-    setColorInteractionActive();
-
     // Get current values if one is null
     if (hue === null || hue === undefined) {
         const picker = document.getElementById(`colorPicker_${ieee}_${epId}`);
