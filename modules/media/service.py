@@ -198,6 +198,7 @@ class MediaService:
                 # ...and take it back onto the network input where the zone
                 # is entitled to (reclaim, or a lock just lifted).
                 self.cast_sync.set_input_claimer(self.linkplay.claim_host)
+                self.cast_sync.set_input_idle(self.linkplay.input_idle)
                 # Lets a sync group carry the same server-side EQ a single
                 # Cast player gets, keyed "syncgroup:<gid>".
                 self.cast_sync.set_eq_engine(self.eq_stream)
@@ -583,6 +584,10 @@ class MediaService:
         if task is not None:
             task.cancel()
             self._linkplay_task = None
+        task = getattr(self, "_linkplay_idle_task", None)
+        if task is not None:
+            task.cancel()
+            self._linkplay_idle_task = None
         asyncio.ensure_future(self.linkplay.close())
         if self._task:
             self._task.cancel()
@@ -606,6 +611,8 @@ class MediaService:
                 logger.warning(f"Session restore failed: {e}")
             asyncio.create_task(self._adopt_casts())
         self._linkplay_task = asyncio.create_task(self._linkplay_discovery())
+        if self.cast_sync is not None:
+            self._linkplay_idle_task = asyncio.create_task(self.linkplay.watch_idle())
         await self._poll_loop()
 
     async def _linkplay_discovery(self):

@@ -80,6 +80,12 @@ MODE_TIMEOUT_S = 1.5
 # How long a foreign reading still answers for an unreachable httpapi. Failing
 # open on a box last seen on HDMI is exactly the recast this exists to stop.
 MODE_MEMORY_S = 120.0
+# A box left on HDMI-ARC is idle once it has reported "stop" on every reading
+# for this long; a gap between readings longer than IDLE_GAP_S breaks the run.
+HDMI_ARC = 49
+IDLE_AFTER_S = 120.0
+IDLE_GAP_S = 30.0
+IDLE_POLL_S = 10.0
 
 
 def mode_owner(mode: Optional[int]) -> Optional[str]:
@@ -167,6 +173,7 @@ class LinkPlayDirectory:
         self._devices: Dict[str, dict] = {}          # ip -> identity
         self._misses: Dict[str, float] = {}          # ip -> retry after
         self._last_mode: Dict[str, tuple] = {}       # ip -> (t, mode)
+        self._idle: Dict[str, tuple] = {}            # ip -> silent (since, until)
         self._probing: set = set()
         self._seed = [ip.strip() for ip in seed_ips if ip and ip.strip()]
         self._listeners: List = []
@@ -301,8 +308,30 @@ class LinkPlayDirectory:
             mode = int(st.get("mode"))
         except (TypeError, ValueError):
             return None
-        self._last_mode[ip] = (time.monotonic(), mode)
+        now = time.monotonic()
+        self._last_mode[ip] = (now, mode)
+        if mode == HDMI_ARC and str(st.get("status", "")).lower() == "stop":
+            since, until = self._idle.get(ip, (now, now))
+            self._idle[ip] = (since if now - until <= IDLE_GAP_S else now, now)
+        else:
+            self._idle.pop(ip, None)
         return mode
+
+    async def input_idle(self, ip: str) -> bool:
+        """Whether the box is on HDMI-ARC with nothing playing through it, now
+        and for the last two minutes (open-zone.md §7.1)."""
+        if ip not in self._devices or await self.input_mode(ip) != HDMI_ARC:
+            return False
+        since, until = self._idle.get(ip, (0.0, 0.0))
+        return until - since >= IDLE_AFTER_S
+
+    async def watch_idle(self) -> None:
+        """Read every box, so a zone starting later knows how long one has
+        been idle."""
+        while True:
+            await asyncio.gather(*(self.input_mode(ip) for ip in self._devices),
+                                 return_exceptions=True)
+            await asyncio.sleep(IDLE_POLL_S)
 
     async def foreign_owner(self, ip: str) -> Optional[str]:
         """What owns this device's input when it is not the network — e.g.

@@ -16,10 +16,11 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 from harness import Checker, REPO  # noqa: F401  (REPO sets sys.path)
 
-from modules.media import cast_sync
+from modules.media import cast_sync, linkplay
 from modules.media.linkplay import LinkPlayDirectory
 from test_zone_yield import _fake_cast, _stream, _loads
 from test_zone_lock import _zone, HOST
@@ -31,7 +32,7 @@ def _directory(tmp: str, modes: dict) -> LinkPlayDirectory:
 
     async def get(ip, command, timeout):
         m = modes.get("mode")
-        return None if m is None else {"mode": str(m)}
+        return None if m is None else {"mode": str(m), "status": modes.get("status", "")}
     d._get_json = get
     return d
 
@@ -241,6 +242,112 @@ def _claim(c: Checker, tmp: str) -> None:
     asyncio.run(go())
 
 
+def _idle_reading(c: Checker, tmp: str) -> None:
+    c.section("directory: HDMI-ARC is idle only after two unbroken silent minutes")
+
+    async def go():
+        modes = {"mode": 49, "status": "stop"}
+        d = _directory(tmp, modes)
+        clock = [1000.0]
+        real, linkplay.time = linkplay.time, SimpleNamespace(monotonic=lambda: clock[0])
+
+        async def after(seconds, **now) -> bool:
+            """Idle at the end of ``seconds`` more, read every ten."""
+            modes.update(now)
+            for _ in range(int(seconds / 10)):
+                clock[0] += 10
+                await d.read(HOST)
+            return await d.input_idle(HOST)
+        try:
+            c.check("not at first sight", not await d.input_idle(HOST))
+            c.check("nor after 110 s", not await after(110))
+            c.check("after two minutes it is", await after(20))
+            c.check("the reading still names the input",
+                    (await d.read(HOST))["owner"] == "HDMI-ARC")
+            c.check("TV sound ends it at once", not await after(10, status="play"))
+            c.check("and the two minutes start again",
+                    not await after(110, status="stop") and await after(20))
+            for status in ("pause", "load", ""):
+                c.check(f"status {status!r} is not idle",
+                        not await after(300, status=status))
+            c.check("another input is never idle",
+                    not await after(300, mode=43, status="stop"))
+            await after(300, mode=49)
+            modes["mode"] = None
+            clock[0] += 10
+            c.check("a box that does not answer is not idle",
+                    not await d.input_idle(HOST))
+            modes["mode"] = 49
+            clock[0] += linkplay.IDLE_GAP_S + 1
+            c.check("unseen time does not count as silence",
+                    not await d.input_idle(HOST))
+        finally:
+            linkplay.time = real
+    asyncio.run(go())
+
+
+def _idle_taken(c: Checker, tmp: str) -> None:
+    c.section("a WiiM left on HDMI-ARC joins once the TV is idle")
+
+    async def go():
+        z = _zone(tmp, _fake_cast(app_id=None, player_state="IDLE"))
+        loaded = _loads(z)
+        modes = {"mode": 49, "status": "play"}
+        d = _directory(tmp, modes)
+        order = []
+
+        async def send(ip, command, timeout=0):
+            order.append(command)
+            modes["mode"] = 10
+            return True
+        d._send = send
+        _wire(z, d)
+        z.set_input_claimer(d.claim_host)
+        z.set_input_idle(d.input_idle)
+        st = _stream(z)
+
+        def silent(seconds):
+            modes.update(mode=49, status="stop")
+            now = time.monotonic()
+            d._idle[HOST] = (now - seconds, now)
+
+        await z._launch_stream("cast:a", "a", gate="input")
+        c.check("TV playing at zone start: left alone",
+                loaded == [] and order == [] and st.yield_reason == "HDMI-ARC")
+        for _ in range(3):
+            await z._rejoin_stream(st)
+        c.check("and while the zone plays", loaded == [] and order == [])
+        silent(60)
+        await z._rejoin_stream(st)
+        c.check("a minute's silence is not enough", loaded == [] and order == [])
+        silent(linkplay.IDLE_AFTER_S + 1)
+        await z._rejoin_stream(st)
+        c.check("two minutes: switched to the network input",
+                order == ["setPlayerCmd:switchmode:wifi"], order)
+        c.check("and playing the zone, with no further wait",
+                len(loaded) == 1 and st.parked_since is None, loaded)
+
+        modes.update(mode=49, status="play")
+        for _ in range(2):
+            _playing(st)
+            await _poll(z, st)
+        c.check("the TV coming back takes it, and the zone steps aside",
+                st.yield_reason == "HDMI-ARC" and len(loaded) == 1)
+
+        st.parked_since, st.yield_kind, st.yield_reason = None, "", ""
+        silent(linkplay.IDLE_AFTER_S + 1)
+        await z._launch_stream("cast:a", "a", gate="input")
+        c.check("an idle TV at zone start: joins straight away",
+                len(order) == 2 and len(loaded) == 2, (order, loaded))
+
+        silent(linkplay.IDLE_AFTER_S + 1)
+        await z.set_policy("cast:a", mode="sticky")
+        await z._launch_stream("cast:a", "a", gate="input")
+        c.check("sticky still locks, idle or not",
+                st.yield_kind == "lock" and len(loaded) == 2 and len(order) == 2)
+    asyncio.run(go())
+
+
 def _cadence(c: Checker, tmp: str) -> None:
     c.section("cadence")
 
@@ -277,7 +384,7 @@ def run() -> Checker:
     c = Checker("zone_input")
     import tempfile
     for fn in (_dir_learning, _switch, _glitch, _learn, _stale, _policies,
-               _claim, _cadence):
+               _claim, _idle_reading, _idle_taken, _cadence):
         with tempfile.TemporaryDirectory() as tmp:
             fn(c, tmp)
     return c

@@ -461,6 +461,7 @@ class _Stream:
         self.input_strikes: int = 0
         self.input_mode: Optional[int] = None
         self.input_owner: str = ""
+        self.input_idle: bool = False       # on an idle TV input, so free to take
         self.input_learn_mode: Optional[int] = None   # last live candidate
         self.state: str = ""
         self.interrupted_since: Optional[float] = None
@@ -624,6 +625,7 @@ class OpenZone:
         # mode a box reports while a zone plays on it (_check_input).
         self._input_reader = None
         self._input_claimer = None
+        self._input_idle = None
         self._input_learner = None
         # The app's loop, when the engine runs on its own (zone_loop.py).
         # None means one shared loop, which is what the tests run on.
@@ -864,6 +866,11 @@ class OpenZone:
         """Supply ``async (host) -> input taken from | "" | None`` that puts a
         box on its network input (_claim_input)."""
         self._input_claimer = fn
+
+    def set_input_idle(self, fn) -> None:
+        """Supply ``async (host) -> bool``: a TV input nothing is playing
+        through, which ``auto`` takes as free (_foreign_owner)."""
+        self._input_idle = fn
 
     def set_provider_resolver(self, resolver) -> None:
         """Supply ``(player_id) -> PlayerProvider`` so model identity, and the
@@ -2220,7 +2227,7 @@ class OpenZone:
             if owner is not None:
                 self._yield_stream(st, *owner)
                 return
-        await self._claim_input(player_id)
+        await self._claim_input(player_id, idle=st is not None and st.input_idle)
         self._consume_handback(player_id)
         if st is not None and st.transport == "ws":
             if await self._start_receiver(cast, st):
@@ -3791,15 +3798,16 @@ class OpenZone:
             logger.debug(f"Sync cast owner read failed: {e}")
         return None
 
-    async def _claim_input(self, player_id: str) -> None:
+    async def _claim_input(self, player_id: str, idle: bool = False) -> None:
         """Put a box the zone is entitled to take on its network input, ahead
-        of the LOAD (open-zone.md §7.1): ``reclaim``, or a lock just lifted.
+        of the LOAD (open-zone.md §7.1): ``reclaim``, a lock just lifted, or a
+        TV input found idle.
 
         The LOAD makes the same switch on a box that is awake to take it; said
         to the box itself, it does not depend on Cast having noticed."""
         pol = self.policy(player_id)
         if self._input_claimer is None or not (
-                pol["mode"] == "reclaim" or pol["handback"]):
+                pol["mode"] == "reclaim" or pol["handback"] or idle):
             return
         host = self._device_key(player_id)
         if not host:
@@ -3826,6 +3834,7 @@ class OpenZone:
         ``input_owner`` passes a reading the caller has just taken.
         """
         pol = self.policy(st.player_id)
+        st.input_idle = False
         if pol["lock"]:
             return "lock", _lock_label(pol["lock"])
         if pol["mode"] == "reclaim":
@@ -3845,6 +3854,16 @@ class OpenZone:
                     logger.info(f"Sync stream {st.name} handed back to the "
                                 f"zone — taking it from {owner}")
                     owner = None
+                if owner and pol["mode"] == "auto" and self._input_idle is not None:
+                    try:
+                        st.input_idle = bool(host) and await self._on_main(
+                            self._input_idle(host))
+                    except Exception as e:
+                        logger.debug(f"Sync idle check failed for {st.name}: {e}")
+                    if st.input_idle:
+                        logger.info(f"Sync stream {st.name} is on {owner} with "
+                                    f"nothing playing — free to take")
+                        owner = None
                 if owner:
                     if pol["mode"] == "sticky":
                         # Switching input is the lock: going back to the
@@ -3908,6 +3927,8 @@ class OpenZone:
             st.free_since = now
         if st.yield_kind == "lock" or self.policy(st.player_id)["mode"] == "reclaim":
             settle = STREAM_YIELD_FREE_LOCK_S     # a person decided
+        elif st.input_idle:
+            settle = 0.0                          # two silent minutes are its settling
         elif st.yield_kind == "input":
             settle = STREAM_YIELD_FREE_INPUT_S
         else:
