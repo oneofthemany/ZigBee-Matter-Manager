@@ -2249,6 +2249,14 @@ class OpenZone:
                 logger.warning(f"Sync stream launch attempt {attempt} failed "
                                f"for {player_id}: {e}")
                 await asyncio.sleep(2)
+        # Every sweep is gated on a seated reader, and one is seated only once
+        # the device has fetched its stream. A device that refused both LOADs
+        # without fetching would be invisible to all of them, so it is parked
+        # here, where the retry reads its input before LOADing again.
+        if (self.running and st is not None and self._streams.get(sid) is st
+                and st.pos is None and not st.connected
+                and st.parked_since is None):
+            self._park_unplayed(st, "it refused the stream when loaded")
 
     def _watch_connection(self, cast, uuid_str: str,
                           st: Optional[_Stream]) -> None:
@@ -3589,6 +3597,15 @@ class OpenZone:
             f"until it answers, retried in {retry_s:.0f}s; the zone is not "
             f"re-aligned for it (park #{st.parks})")
 
+    def _park_unplayed(self, st: _Stream, reason: str) -> None:
+        """Park a device that answers but does not play, on a doubling
+        back-off: every retry is a LOAD (open-zone.md §7.1)."""
+        st.noplay_parks += 1
+        self._park_stream(
+            st, reason,
+            retry_s=min(STREAM_PARK_RETRY_S * 2 ** st.noplay_parks,
+                        STREAM_NOPLAY_RETRY_MAX_S))
+
     # Per-device policy and locks
     def _policy_key(self, player_id: str) -> str:
         """The zone-member id a policy is stored under.
@@ -4147,11 +4164,8 @@ class OpenZone:
             if not st.heard_since_load:
                 # Never played since its LOAD: re-loading every other room
                 # cannot change that, so it waits out of the group instead.
-                st.noplay_parks += 1
-                self._park_stream(
-                    st, f"{reason}; it has not played since it was loaded",
-                    retry_s=min(STREAM_PARK_RETRY_S * 2 ** st.noplay_parks,
-                                STREAM_NOPLAY_RETRY_MAX_S))
+                self._park_unplayed(
+                    st, f"{reason}; it has not played since it was loaded")
                 return
             # Past this point a reload is not a slower rescue but one that
             # cannot work, so a re-align held off by its own floor waits — it

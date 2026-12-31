@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import time
+from types import SimpleNamespace
 
 from harness import Checker, REPO  # noqa: F401  (REPO sets sys.path)
 
@@ -76,6 +77,7 @@ def run() -> Checker:
     c = Checker("zone_join_loop")
     with tempfile.TemporaryDirectory() as tmp:
         asyncio.run(_never_played_is_parked(c, tmp))
+        asyncio.run(_never_fetched_is_parked(c, tmp))
         asyncio.run(_played_device_still_realigns(c, tmp))
         asyncio.run(_starving_source_blames_nobody(c, tmp))
         asyncio.run(_slow_joiner_gets_one_realign(c, tmp))
@@ -114,6 +116,56 @@ async def _never_played_is_parked(c: Checker, tmp: str) -> None:
     c.check("and is capped",
             wiim.park_probe_at - time.monotonic()
             <= cast_sync.STREAM_NOPLAY_RETRY_MAX_S + 1)
+
+
+async def _never_fetched_is_parked(c: Checker, tmp: str) -> None:
+    c.section("a device that refuses the session's first LOAD is retried, not lost")
+    z = _zone(tmp)
+    loads, holder = [], {}
+
+    class _Provider:
+        async def _get_cast(self, _uuid):
+            return SimpleNamespace(cast_info=SimpleNamespace(host="127.0.0.1"))
+
+        def device_key(self, _pid):
+            return "192.0.2.1"
+
+    def refuse(_cast, url):
+        loads.append(url)
+        raise RuntimeError("media did not start (state=IDLE)")
+
+    async def resolve(host):
+        return holder.get(host)
+    z.cast = _Provider()
+    z._play_stream = refuse
+    z.set_input_resolver(resolve)
+    other = _stream(z, "kitchen")
+    wiim = _stream(z, "wiim", heard=False)
+    wiim.pos, wiim.connected = None, False       # never fetched: never seated
+    began = time.monotonic()
+    await z._launch_stream(wiim.player_id, wiim.sid, gate="input")
+    await _settle()
+    c.check("both attempts were made", len(loads) == 2, loads)
+    c.check("the device is parked for a retry", wiim.parked_since is not None)
+    c.check("and not as something in use", wiim.yield_kind == "")
+    c.check("the first retry backs off",
+            wiim.park_probe_at - began >= 2 * cast_sync.STREAM_PARK_RETRY_S - 1)
+    c.check("no zone re-align", z.realigns == [], z.realigns)
+    c.check("the others are left playing", other.parked_since is None)
+
+    holder["192.0.2.1"] = "HDMI-ARC"             # by the retry it is on the TV
+    await z._rejoin_stream(wiim)
+    c.check("the retry reads its input and does not LOAD over it",
+            len(loads) == 2, loads)
+    c.check("it then reports what holds it",
+            wiim.yield_reason == "HDMI-ARC", wiim.yield_reason)
+
+    holder.clear()
+    late = _stream(z, "late", heard=False)
+    late.pos = None                              # fetching, not yet seated
+    await z._launch_stream(late.player_id, late.sid, gate="input")
+    c.check("one that is fetching the stream is left to the pre-roll",
+            late.parked_since is None)
 
 
 async def _played_device_still_realigns(c: Checker, tmp: str) -> None:
