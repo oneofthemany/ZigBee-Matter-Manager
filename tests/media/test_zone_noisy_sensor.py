@@ -100,6 +100,8 @@ async def _play(sigma: float, seed: int, *, start: float = 0.0,
                         + (bump if t >= SETTLE_S else 0.0) - st.moved_s)
 
             def advance(dt: float) -> None:
+                if st.acquired and not any(k == "acquired" for _, k in made):
+                    made.append((clock.now - t0, "acquired"))
                 lim = dt * (st.slew_ppm or cs.STREAM_SLEW_GENTLE_PPM) * 1e-6
                 rm = max(-lim, min(lim, st.slew_s))
                 st.slew_s -= rm
@@ -159,6 +161,17 @@ def _on_target(runs) -> float:
     return sum(xs) / len(xs)
 
 
+def _joins(sigma: float, start: float, seeds=range(60)) -> list:
+    """``(seconds until the speaker counts as in place, its true offset then)``
+    per join; it is held silent for that long (_join_gain)."""
+    out = []
+    for s in seeds:
+        made, track = asyncio.run(_play(sigma, s, start=start, run_s=180.0))
+        t = next((t for t, k in made if k == "acquired"), float("inf"))
+        out.append((t, next((o for at, o in track if at >= t), None)))
+    return out
+
+
 def _recovery_s(run) -> float:
     """From the jump until the speaker is first back within 50 ms."""
     return next((t for t, o in run[1] if t > SETTLE_S + 1.0
@@ -180,6 +193,23 @@ def run() -> Checker:
             _slews_per_10min(after) <= 2.0, _slews_per_10min(after))
     c.check("within 20 ms of the target 90% of the time",
             _on_target(after) >= 0.90, (_on_target(before), _on_target(after)))
+
+    c.section("a noisy speaker joining a zone is not stepped back and forth, muted")
+    st = _Stream("w", "cast:w", "Speaker")
+    st.last_step_error = -0.052
+    c.check("-52 ms then +31 ms, as heard live, is in place",
+            OpenZone._step_reversed(st, 0.031))
+    c.check("the same way again is not", not OpenZone._step_reversed(st, -0.045))
+    c.check("nor is a large error", not OpenZone._step_reversed(st, 0.150))
+    st.last_step_error = -0.358
+    c.check("nor one after a large step", not OpenZone._step_reversed(st, 0.031))
+    joins = _joins(WIIM, start=-0.052)
+    held = sorted(t for t, _ in joins)
+    c.check("nine joins in ten are heard within 40 s",
+            held[int(len(held) * 0.9)] <= 40.0, held[-8:])
+    c.check("none takes much over a minute", held[-1] <= 70.0, held[-1])
+    off = max(abs(o) for _, o in joins if o is not None)
+    c.check("and none is heard more than 60 ms out", off <= 0.060, off)
 
     c.section("a real jump is corrected as fast as with three readings")
     for bump in (0.150, 0.400, -0.250):

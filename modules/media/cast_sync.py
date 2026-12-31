@@ -2598,7 +2598,8 @@ class OpenZone:
                            else self._median(st.err_hist[-need:]))
                     jump_min = lad.jump if st.acquired else lad.fast
                     if not st.acquired and len(st.err_hist) >= 2 \
-                            and abs(med3) <= lad.fast:
+                            and (abs(med3) <= lad.fast
+                                 or self._step_reversed(st, med3)):
                         st.acquired = True
                         st.join_realigned = False
                         # Reloading works against the current target, which is
@@ -3139,6 +3140,15 @@ class OpenZone:
         if not reads:
             return None
         return self._median(reads)
+
+    @staticmethod
+    def _step_reversed(st: _Stream, error: float) -> bool:
+        """Whether a small step was answered by a small error the other way:
+        that is the sensor's noise, and stepping on it again never settles
+        (open-zone.md §7.5)."""
+        prev, near = st.last_step_error, 2 * st.ladder.fast
+        return (prev is not None and prev * error < 0
+                and abs(prev) <= near and abs(error) <= near)
 
     def _group_locked(self) -> bool:
         """Every connected device has been measured and pulled into place.
